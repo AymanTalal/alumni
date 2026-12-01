@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
+import { canEditJobPosting } from "@/lib/auth/permissions";
 import * as JobPostingController from "@/lib/controllers/JobPostingController";
+import { allowOnly, requireLogin } from "@/lib/middleware/auth";
 import DeleteJobPostingButton from "@/lib/views/jobs/DeleteJobPostingButton";
 import JobPostingEditForm from "@/lib/views/jobs/JobPostingEditForm";
 import { BriefcaseIcon } from "@/lib/views/ui/icons";
@@ -23,10 +25,12 @@ export default async function EditJobPostingPage({ params }: PageProps<"/jobs/[i
   await connection();
 
   const { id } = await params;
+  const viewer = await requireLogin(`/jobs/${id}/edit`); // a guest goes to /login and back
   const result = await JobPostingController.getById(id);
 
   // Unknown or invalid id → 404 status and the "Job posting not found" page in ../not-found.tsx
   if ("error" in result) notFound();
+  allowOnly(canEditJobPosting(viewer, result.jobPosting)); // the owner or an admin, else the 403 page
 
   return (
     <PageContainer

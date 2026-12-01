@@ -1,22 +1,19 @@
 import Image from "next/image";
 import Link from "next/link";
+import type { MenuItem } from "@/lib/navigation";
 import { pageWidthClasses } from "./PageContainer";
 
 // Shared UI: the footer on every page (rendered by app/layout.tsx, below the page) — DESIGN.md §9.
 // The action green with white text (6.0:1), the yellow accent as a thin line along its top, the
-// university logo, "IU Alumni · İstanbul Üniversitesi", the promise and the main links (the four
-// sections, About, the API docs). Our colors only. Markup and styling only.
+// university logo, "IU Alumni · İstanbul Üniversitesi", the promise and the links — ONLY the menu items
+// the layout passes in (lib/navigation.ts, menuFor(viewer, "footer")); no menu item is written here.
+// "Log out" is a form button (a POST), styled like the other links. Our colors only. Markup only.
 
-const LINKS = [
-  { href: "/users", label: "Graduates & students" },
-  { href: "/jobs", label: "Jobs" },
-  { href: "/applications", label: "Applications" },
-  { href: "/announcements", label: "Announcements" },
-  { href: "/about", label: "About" },
-  { href: "/api/swagger", label: "API docs" },
-];
+const linkClasses = "rounded-control text-on-primary/90 underline-offset-4 hover:text-on-primary hover:underline";
 
-export default function SiteFooter() {
+type Props = { items: MenuItem[]; logoutAction: () => Promise<void> };
+
+export default function SiteFooter({ items, logoutAction }: Props) {
   return (
     <footer className="mt-auto bg-action text-on-primary">
       <div className="h-1 bg-accent" aria-hidden="true" />
@@ -30,14 +27,19 @@ export default function SiteFooter() {
         </div>
         <nav aria-label="Footer">
           <ul className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
-            {LINKS.map(({ href, label }) => (
-              <li key={href}>
-                <Link
-                  href={href}
-                  className="rounded-control text-on-primary/90 underline-offset-4 hover:text-on-primary hover:underline"
-                >
-                  {label}
-                </Link>
+            {items.map((item) => (
+              <li key={item.id}>
+                {item.kind === "logout" ? (
+                  <form action={logoutAction}>
+                    <button type="submit" className={`${linkClasses} cursor-pointer`}>
+                      {item.label}
+                    </button>
+                  </form>
+                ) : (
+                  <Link href={item.href} className={linkClasses}>
+                    {item.label}
+                  </Link>
+                )}
               </li>
             ))}
           </ul>

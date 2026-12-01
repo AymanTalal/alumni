@@ -1,6 +1,8 @@
 import { connection } from "next/server";
 import * as ApplicationController from "@/lib/controllers/ApplicationController";
+import { canPostJob } from "@/lib/auth/permissions";
 import * as JobPostingController from "@/lib/controllers/JobPostingController";
+import { currentViewer } from "@/lib/middleware/auth";
 import JobPostingListView from "@/lib/views/jobs/JobPostingListView";
 import { ButtonLink } from "@/lib/views/ui/Button";
 import PageBand from "@/lib/views/ui/PageBand";
@@ -21,16 +23,14 @@ export default async function JobsPage() {
   // (otherwise Next.js could render this page once at build time, when the list is empty)
   await connection();
 
-  const [{ jobPostings }, { applications }] = await Promise.all([
+  // Public page: everyone sees the postings and how many applications each has (numbers only; postings
+  // with none are left out → 0 in the view); only someone who may post sees "Post a job"
+  const [{ jobPostings }, applicationCounts, viewer] = await Promise.all([
     JobPostingController.getAll(),
-    ApplicationController.getAll(),
+    ApplicationController.countsByJobPosting(),
+    currentViewer(),
   ]);
-
-  // How many applications each posting has (postings with none are left out → 0 in the view)
-  const applicationCounts: Record<number, number> = {};
-  for (const application of applications) {
-    applicationCounts[application.jobPostingId] = (applicationCounts[application.jobPostingId] ?? 0) + 1;
-  }
+  const canPost = canPostJob(viewer);
 
   return (
     <PageContainer
@@ -41,7 +41,7 @@ export default async function JobsPage() {
           description="Jobs shared with IU graduates."
           count={jobPostings.length === 1 ? "1 job posting" : `${jobPostings.length} job postings`}
           actions={
-            jobPostings.length > 0 ? (
+            jobPostings.length > 0 && canPost ? (
               <ButtonLink href="/jobs/new" variant="onAction">
                 Post a job
               </ButtonLink>
@@ -50,7 +50,7 @@ export default async function JobsPage() {
         />
       }
     >
-      <JobPostingListView jobPostings={jobPostings} applicationCounts={applicationCounts} />
+      <JobPostingListView jobPostings={jobPostings} applicationCounts={applicationCounts} canPost={canPost} />
     </PageContainer>
   );
 }

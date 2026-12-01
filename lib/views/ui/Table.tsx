@@ -20,6 +20,13 @@ function alignClasses(numeric: boolean | undefined, align: Align | undefined) {
   return align === "right" ? "text-right" : "text-left";
 }
 
+// The actions of a table row (a status form, Update / Save, Edit, Remove / Delete): one line,
+// right-aligned, every control vertically centred. The small buttons and the compact Select share one
+// height (h-8), so they line up; an error message from a form appears under that form.
+export function RowActions({ children }: { children: React.ReactNode }) {
+  return <div className="flex flex-wrap items-center justify-end gap-2">{children}</div>;
+}
+
 export function Table({ children }: { children: React.ReactNode }) {
   return (
     <div className={`${cardClasses} overflow-x-auto`}>

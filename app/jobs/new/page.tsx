@@ -1,3 +1,4 @@
+import { requireLogin } from "@/lib/middleware/auth";
 import JobPostingCreateForm from "@/lib/views/jobs/JobPostingCreateForm";
 import { BriefcaseIcon } from "@/lib/views/ui/icons";
 import PageBand from "@/lib/views/ui/PageBand";
@@ -12,7 +13,8 @@ import { createJobPostingAction } from "../actions";
 
 export const metadata = { title: "Post a job" };
 
-export default function NewJobPostingPage() {
+export default async function NewJobPostingPage() {
+  await requireLogin("/jobs/new"); // any logged-in user may post; a guest goes to /login and back
   return (
     <PageContainer
       width="narrow"

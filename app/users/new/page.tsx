@@ -1,3 +1,5 @@
+import { canAddUser } from "@/lib/auth/permissions";
+import { allowOnly, requireLogin } from "@/lib/middleware/auth";
 import { UserIcon } from "@/lib/views/ui/icons";
 import PageBand from "@/lib/views/ui/PageBand";
 import PageContainer from "@/lib/views/ui/PageContainer";
@@ -12,7 +14,9 @@ import { createUserAction } from "../actions";
 
 export const metadata = { title: "Add a graduate" };
 
-export default function NewUserPage() {
+export default async function NewUserPage() {
+  // Adding a person: an admin only — a guest goes to /login, anyone else sees the 403 page
+  allowOnly(canAddUser(await requireLogin("/users/new")));
   return (
     <PageContainer
       width="narrow"

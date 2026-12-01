@@ -40,3 +40,24 @@ export async function query<Row extends QueryResultRow = QueryResultRow>(
   const result = await getPool().query<Row>(text, params);
   return result.rows;
 }
+
+// Runs several queries in ONE transaction on one connection (BEGIN … COMMIT), e.g. a rule that must
+// read and write without another request changing the rows in between (the last admin can't be
+// removed — lib/models/user.ts). `run` works like query(). On any error everything is rolled back and
+// the error is thrown on, unchanged (the error handler middleware answers it).
+export async function transaction<T>(
+  work: (run: <Row extends QueryResultRow = QueryResultRow>(text: string, params?: unknown[]) => Promise<Row[]>) => Promise<T>,
+): Promise<T> {
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    const result = await work(async (text, params = []) => (await client.query(text, params)).rows);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined); // the connection may already be broken
+    throw error;
+  } finally {
+    client.release();
+  }
+}

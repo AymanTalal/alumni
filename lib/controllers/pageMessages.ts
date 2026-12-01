@@ -5,6 +5,10 @@
 // ApplicationController) through withPageMessages. Plain English, short, no field names in quotes,
 // no ids, no database words. A message that isn't recognised is shown as it is.
 
+// What a page controller returns when the logged-in user may not do this (lib/auth/permissions.ts).
+// The pages show it in our voice; the JSON API answers 403 { "error": "not allowed" } instead.
+export const NOT_ALLOWED = "not allowed";
+
 // How a field / a record is called on the pages
 const FIELDS: Record<string, string> = {
   name: "name",
@@ -24,6 +28,8 @@ const THINGS: Record<string, string> = {
 
 // The rules, in order: [pattern, page wording]
 const RULES: [RegExp, (...groups: string[]) => string][] = [
+  // the logged-in user may not do this
+  [/^not allowed$/, () => "You don't have permission to do that."],
   // validation (controllers and Models)
   [/^"userId" is required$/, () => "Choose a graduate or student."],
   [/^"jobPostingId" is required$/, () => "Choose a job posting."],
@@ -37,7 +43,7 @@ const RULES: [RegExp, (...groups: string[]) => string][] = [
   // records that don't exist (any more), invalid ids
   [/^(User|Job posting|Announcement|Application) with id ".*" not found$/, (thing) => `We couldn't find that ${THINGS[thing]}. It may have been deleted.`],
   [/^(User|Job posting|Announcement|Application) id ".*" is not a valid number$/, (thing) => `That link doesn't point to a valid ${THINGS[thing]}.`],
-  [/^User already applied to this job posting$/, () => "This person has already applied to this job posting."],
+  [/^User already applied to this job posting$/, () => "You have already applied to this job posting."],
   // values the database rejected (lib/controllers/databaseErrors.ts), with or without a detail
   [/^A record with this value already exists/, () => "That value is already in use. Please choose another one."],
   [/^This record refers to \(or is referred to by\) another record/, () => "This change conflicts with other records. Please check and try again."],

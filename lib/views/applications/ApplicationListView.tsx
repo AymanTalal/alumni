@@ -3,7 +3,7 @@ import { formatShortDate } from "../announcements/formatDate";
 import Avatar from "../ui/Avatar";
 import { StatusBadge } from "../ui/Badge";
 import EmptyState from "../ui/EmptyState";
-import { Table, TableBody, TableHead, Td, Th, Tr } from "../ui/Table";
+import { RowActions, Table, TableBody, TableHead, Td, Th, Tr } from "../ui/Table";
 import TextLink from "../ui/TextLink";
 import type { ApplicationFormState } from "./ApplicationCreateForm";
 import ApplicationStatusForm from "./ApplicationStatusForm";
@@ -33,6 +33,10 @@ type Props = {
     state: DeleteApplicationState,
     formData: FormData,
   ) => Promise<DeleteApplicationState>;
+  // What this viewer may do (lib/auth/permissions.ts) — only these buttons are shown; the server
+  // checks again when a form is sent
+  canChangeStatus: boolean; // an admin
+  canWithdraw: (application: ApplicationWithDetails) => boolean; // own, or an admin
 };
 
 export default function ApplicationListView({
@@ -40,11 +44,13 @@ export default function ApplicationListView({
   statuses,
   updateStatusAction,
   deleteAction,
+  canChangeStatus,
+  canWithdraw,
 }: Props) {
   if (applications.length === 0) {
     return (
       <EmptyState title="No applications yet." action={{ href: "/jobs", label: "Browse job postings" }}>
-        Applications are added from a job posting&apos;s page.
+        Graduates apply from a job posting&apos;s page.
       </EmptyState>
     );
   }
@@ -80,21 +86,25 @@ export default function ApplicationListView({
             <Td className="whitespace-nowrap text-muted">{formatShortDate(application.createdAt)}</Td>
             {/* The status dropdown keeps a readable width (the table would squeeze it) */}
             <Td align="right" className="[&_select]:min-w-28">
-              <div className="flex items-start justify-end gap-2">
-                <ApplicationStatusForm
-                  // key: a new status remounts the form, so its dropdown shows the saved status
-                  key={application.status}
-                  applicationId={application.id}
-                  status={application.status}
-                  statuses={statuses}
-                  action={updateStatusAction}
-                />
-                <DeleteApplicationButton
-                  applicationId={application.id}
-                  applicantName={application.user.name}
-                  action={deleteAction}
-                />
-              </div>
+              <RowActions>
+                {canChangeStatus && (
+                  <ApplicationStatusForm
+                    // key: a new status remounts the form, so its dropdown shows the saved status
+                    key={application.status}
+                    applicationId={application.id}
+                    status={application.status}
+                    statuses={statuses}
+                    action={updateStatusAction}
+                  />
+                )}
+                {canWithdraw(application) && (
+                  <DeleteApplicationButton
+                    applicationId={application.id}
+                    applicantName={application.user.name}
+                    action={deleteAction}
+                  />
+                )}
+              </RowActions>
             </Td>
           </Tr>
         ))}

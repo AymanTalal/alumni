@@ -3,14 +3,16 @@
 // and return plain result objects ({ announcement } or { error }) that a page.tsx can render.
 // It never stores data itself; all data access goes through lib/models/announcement.ts (PostgreSQL).
 
+import { canWriteAnnouncements } from "@/lib/auth/permissions";
 import * as AnnouncementModel from "@/lib/models/announcement";
+import type { Account } from "@/lib/models/user";
 import type {
   Announcement,
   AnnouncementData,
   PartialAnnouncementData,
 } from "@/lib/models/announcement";
 import { clientMessageFor, PAGE_ERROR } from "./databaseErrors";
-import { withPageMessages } from "./pageMessages";
+import { NOT_ALLOWED, withPageMessages } from "./pageMessages";
 
 export type AnnouncementResult = { announcement: Announcement } | { error: string };
 export type AnnouncementsResult = { announcements: Announcement[] };
@@ -63,7 +65,9 @@ async function safely<T>(action: () => Promise<T>): Promise<T | { error: string 
 
 // Creates an announcement. Returns { announcement } on success,
 // or { error } if "title" or "content" is missing or blank, or saving failed.
-async function createForModel(data: Partial<AnnouncementData>): Promise<AnnouncementResult> {
+// Only an admin posts, edits or deletes announcements (lib/auth/permissions.ts).
+async function createForModel(viewer: Account, data: Partial<AnnouncementData>): Promise<AnnouncementResult> {
+  if (!canWriteAnnouncements(viewer)) return { error: NOT_ALLOWED };
   const error = validateAnnouncement(data, true);
   if (error) return { error };
 
@@ -89,9 +93,11 @@ export async function getById(id: number | string): Promise<AnnouncementResult> 
 // Changes only the given fields. Returns { announcement } on success, or { error } if the id
 // is invalid, the announcement doesn't exist, "title" / "content" is given but blank, or saving failed.
 async function updateForModel(
+  viewer: Account,
   id: number | string,
   partialData: PartialAnnouncementData,
 ): Promise<AnnouncementResult> {
+  if (!canWriteAnnouncements(viewer)) return { error: NOT_ALLOWED };
   const numericId = parseId(id);
   if (numericId === null) return { error: invalidIdMessage(id) };
 
@@ -106,7 +112,8 @@ async function updateForModel(
 
 // Deletes the announcement. Returns { id } on success,
 // or { error } if the id is invalid, there is none, or deleting failed.
-async function remove(id: number | string): Promise<DeleteResult> {
+async function remove(viewer: Account, id: number | string): Promise<DeleteResult> {
+  if (!canWriteAnnouncements(viewer)) return { error: NOT_ALLOWED };
   const numericId = parseId(id);
   if (numericId === null) return { error: invalidIdMessage(id) };
 

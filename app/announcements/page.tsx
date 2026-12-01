@@ -1,5 +1,7 @@
 import { connection } from "next/server";
+import { canWriteAnnouncements } from "@/lib/auth/permissions";
 import * as AnnouncementController from "@/lib/controllers/AnnouncementController";
+import { currentViewer } from "@/lib/middleware/auth";
 import AnnouncementListView from "@/lib/views/announcements/AnnouncementListView";
 import { ButtonLink } from "@/lib/views/ui/Button";
 import PageBand from "@/lib/views/ui/PageBand";
@@ -20,6 +22,8 @@ export default async function AnnouncementsPage() {
   await connection();
 
   const { announcements } = await AnnouncementController.getAll();
+  // Public page; "Post an announcement" only for an admin (lib/auth/permissions.ts)
+  const canPost = canWriteAnnouncements(await currentViewer());
 
   return (
     <PageContainer
@@ -30,7 +34,7 @@ export default async function AnnouncementsPage() {
           description="News and events from the university."
           count={announcements.length === 1 ? "1 announcement" : `${announcements.length} announcements`}
           actions={
-            announcements.length > 0 ? (
+            announcements.length > 0 && canPost ? (
               <ButtonLink href="/announcements/new" variant="onAction">
                 Post an announcement
               </ButtonLink>
@@ -39,7 +43,7 @@ export default async function AnnouncementsPage() {
         />
       }
     >
-      <AnnouncementListView announcements={announcements} />
+      <AnnouncementListView announcements={announcements} canPost={canPost} />
     </PageContainer>
   );
 }

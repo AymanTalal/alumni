@@ -1,61 +1,36 @@
 "use client";
 
 import { useActionState } from "react";
-import type { User } from "@/lib/models/user";
 import { Button } from "../ui/Button";
-import { Field, FormMessage, Select } from "../ui/Field";
+import { FormMessage } from "../ui/Field";
 
-// View: the "Add application" form on a job posting's page: choose a graduate or student, then
-// submit. Its button is the page's ONE primary button (DESIGN.md). Markup and styling only, no
-// data logic: submitting it runs the Server Action passed in as `action` (bound to this posting's
-// id), and the form shows the result it returns, e.g. "User already applied to this job posting".
-// It has no card of its own: JobApplicationsView puts it in a card under the table, or inside the
-// empty state when nobody has applied yet.
+// View: the "Apply" form on a job posting's page, for a logged-in graduate (lib/auth/permissions.ts:
+// apply — self). It has NO user field: the applicant is always the logged-in user, decided on the
+// server (a userId sent anyway would be ignored). Its button is the page's ONE primary button
+// (DESIGN.md). Markup and styling only, no data logic: submitting it runs the Server Action passed in
+// as `action` (bound to this posting's id), and the form shows the result it returns.
 // A Client Component only because React's useActionState runs in the browser.
 
-// What the application actions return, and so what the application forms can show
 export type ApplicationFormState = {
-  error?: string; // problem reported by the Application Model, e.g. already applied
+  error?: string; // e.g. "You have already applied to this job posting."
   message?: string; // success message
 };
 
 type Props = {
   jobPostingId: number;
-  users: User[];
-  action: (
-    jobPostingId: number,
-    state: ApplicationFormState,
-    formData: FormData,
-  ) => Promise<ApplicationFormState>;
+  action: (jobPostingId: number, state: ApplicationFormState) => Promise<ApplicationFormState>;
 };
 
-export default function ApplicationCreateForm({ jobPostingId, users, action }: Props) {
-  // bind attaches this job posting's id to the action, as the Next.js forms guide recommends
+export default function ApplicationCreateForm({ jobPostingId, action }: Props) {
   const [state, formAction, pending] = useActionState(action.bind(null, jobPostingId), {});
 
   return (
     <form action={formAction} className="flex flex-col gap-4 text-left">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-        <div className="min-w-0 flex-1">
-          <Field label="Applicant" required>
-            <Select name="userId" defaultValue="">
-              <option value="" disabled>
-                Choose a graduate or student…
-              </option>
-              {users.map((user) => (
-                <option key={user.id} value={user.id}>
-                  {user.name}
-                  {user.email ? ` (${user.email})` : ""}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        </div>
+      <div>
         <Button type="submit" disabled={pending}>
-          {pending ? "Adding…" : "Add application"}
+          {pending ? "Applying…" : "Apply for this job"}
         </Button>
       </div>
-
       {state.error && <FormMessage tone="error">{state.error}</FormMessage>}
       {state.message && <FormMessage tone="success">{state.message}</FormMessage>}
     </form>

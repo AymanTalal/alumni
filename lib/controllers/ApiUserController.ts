@@ -4,8 +4,13 @@
 // It never stores data itself; all data access goes through lib/models/user.ts (PostgreSQL).
 // Unexpected errors (e.g. the database is down) are not caught here: the error handler middleware
 // (lib/middleware/errorHandler.ts) answers them — 400 for data the database rejects, 503 or 500.
+// Who may call each route is checked BEFORE the controller by the auth middleware (the route files);
+// the "own profile" rule needs the id, so it is checked here (403 "not allowed").
 
 import { NextResponse } from "next/server";
+import { canDeleteUser, canEditUser } from "@/lib/auth/permissions";
+import { requestUser } from "@/lib/auth/requestUser";
+import { notAllowed } from "@/lib/http/forbidden";
 import { notFound } from "@/lib/http/notFound";
 import * as UserModel from "@/lib/models/user";
 import type { UserData } from "@/lib/models/user";
@@ -76,6 +81,7 @@ export const getById = async (_request: Request, { params }: IdParams) => {
 // "name" is missing or "age" is invalid.
 export const replace = async (request: Request, { params }: IdParams) => {
   const { id } = await params;
+  if (!canEditUser(requestUser(request), Number(id))) return notAllowed(); // own profile, or an admin
   if (!(await UserModel.getUserById(Number(id)))) return userNotFound(id);
 
   const fields = await readFormFields(request);
@@ -93,6 +99,7 @@ export const replace = async (request: Request, { params }: IdParams) => {
 // "name" is blank or "age" is invalid.
 export const update = async (request: Request, { params }: IdParams) => {
   const { id } = await params;
+  if (!canEditUser(requestUser(request), Number(id))) return notAllowed(); // own profile, or an admin
   if (!(await UserModel.getUserById(Number(id)))) return userNotFound(id);
 
   const fields = await readFormFields(request);
@@ -106,10 +113,14 @@ export const update = async (request: Request, { params }: IdParams) => {
 };
 
 // DELETE /api/users/{id}: removes the user. 200 with { message, id }, or 404.
-const remove = async (_request: Request, { params }: IdParams) => {
+// Admins only (the route's auth step); never yourself (403), and never the last admin (409).
+const remove = async (request: Request, { params }: IdParams) => {
   const { id } = await params;
   const numericId = Number(id);
-  if (!(await UserModel.deleteUser(numericId))) return userNotFound(id);
+  if (!canDeleteUser(requestUser(request), numericId)) return notAllowed();
+  const result = await UserModel.deleteUser(numericId);
+  if (result === "last-admin") return jsonError("The last admin can't be removed.", 409);
+  if (!result) return userNotFound(id);
 
   return NextResponse.json({ message: "User deleted", id: numericId });
 };

@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
+import { canWriteAnnouncements } from "@/lib/auth/permissions";
 import * as AnnouncementController from "@/lib/controllers/AnnouncementController";
+import { allowOnly, requireLogin } from "@/lib/middleware/auth";
 import AnnouncementEditForm from "@/lib/views/announcements/AnnouncementEditForm";
 import { MegaphoneIcon } from "@/lib/views/ui/icons";
 import PageBand from "@/lib/views/ui/PageBand";
@@ -24,6 +26,8 @@ export default async function EditAnnouncementPage({
   await connection();
 
   const { id } = await params;
+  // Editing an announcement: an admin only — a guest goes to /login, anyone else sees the 403 page
+  allowOnly(canWriteAnnouncements(await requireLogin(`/announcements/${id}/edit`)));
   const result = await AnnouncementController.getById(id);
 
   // Unknown or invalid id → 404 status and the "Announcement not found" page in ../not-found.tsx

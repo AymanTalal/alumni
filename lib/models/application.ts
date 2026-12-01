@@ -209,6 +209,16 @@ export async function getAllApplications(): Promise<{ applications: Application[
   return { applications: rows.map(toApplication) };
 }
 
+// Read-only, for the admin overview: how many applications have each status (0 when none).
+export async function countApplicationsByStatus(): Promise<Record<ApplicationStatus, number>> {
+  const rows = await query<{ status: ApplicationStatus; count: string }>(
+    "SELECT status, count(*) AS count FROM applications GROUP BY status",
+  );
+  const counts: Record<ApplicationStatus, number> = { pending: 0, accepted: 0, rejected: 0 };
+  for (const row of rows) counts[row.status] = Number(row.count);
+  return counts;
+}
+
 // Read-only, for the homepage: how many applications there are.
 export async function countApplications(): Promise<number> {
   const [row] = await query<{ count: string }>("SELECT count(*) AS count FROM applications");
@@ -334,13 +344,33 @@ export async function getApplicationsWithJobPostingsByUserId(
   };
 }
 
+// The applications to every posting a user OWNS, each with its applicant's id, name and email,
+// newest first — for "My job postings" (/me/jobs: an owner sees their postings' applicants).
+// Read-only; who may see them is decided by the controller (lib/auth/permissions.ts).
+export async function getApplicationsToPostingsOf(ownerId: number): Promise<ApplicationWithUser[]> {
+  const rows = await query<ApplicationRow & { user_name: string; user_email: string | null }>(
+    `SELECT ${JOINED_COLUMNS}, u.name AS user_name, u.email AS user_email
+     FROM applications a
+     JOIN users u ON u.id = a.user_id
+     JOIN job_postings j ON j.id = a.job_posting_id
+     WHERE j.created_by = $1
+     ORDER BY a.created_at DESC, a.id DESC`,
+    [ownerId],
+  );
+  return rows.map((row) => ({
+    ...toApplication(row),
+    user: { id: Number(row.user_id), name: row.user_name, ...(row.user_email !== null && { email: row.user_email }) },
+  }));
+}
+
 // An application together with both its applicant and its job posting (for /applications)
 export type ApplicationWithDetails = ApplicationWithUser & ApplicationWithJobPosting;
 
 // Returns every application, each with its applicant's id, name and email and its job posting's
 // id, title and company, newest first (an empty list if there are none). Read-only, like the two
-// joins above.
-export async function getAllApplicationsWithDetails(): Promise<{
+// joins above. With `onlyUserId`, only that user's applications (a graduate sees only their own on
+// /applications — who sees what is decided by the controller).
+export async function getAllApplicationsWithDetails(onlyUserId?: number): Promise<{
   applications: ApplicationWithDetails[];
 }> {
   const rows = await query<
@@ -356,7 +386,9 @@ export async function getAllApplicationsWithDetails(): Promise<{
      FROM applications a
      JOIN users u ON u.id = a.user_id
      JOIN job_postings j ON j.id = a.job_posting_id
+     WHERE ($1::bigint IS NULL OR a.user_id = $1)
      ORDER BY a.created_at DESC, a.id DESC`,
+    [onlyUserId ?? null],
   );
   return {
     applications: rows.map((row) => ({

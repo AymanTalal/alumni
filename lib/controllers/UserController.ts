@@ -3,10 +3,11 @@
 // and return plain result objects ({ user } or { error }) that a page.tsx can render.
 // It never stores data itself; all data access goes through lib/models/user.ts (PostgreSQL).
 
+import { canAddUser, canChangeRole, canDeleteUser, canEditUser } from "@/lib/auth/permissions";
 import * as UserModel from "@/lib/models/user";
-import type { PartialUserData, User, UserData } from "@/lib/models/user";
+import type { Account, PartialUserData, User, UserData } from "@/lib/models/user";
 import { clientMessageFor, PAGE_ERROR } from "./databaseErrors";
-import { withPageMessages } from "./pageMessages";
+import { NOT_ALLOWED, withPageMessages } from "./pageMessages";
 
 export type UserResult = { user: User } | { error: string };
 export type UsersResult = { users: User[] };
@@ -16,6 +17,10 @@ export type DeleteResult = { id: number } | { error: string };
 export const NAME_REQUIRED = '"name" is required and must be a non-empty string';
 export const AGE_INVALID = '"age" must be a whole number (0 or more)';
 export const notFoundMessage = (id: number | string) => `User with id "${id}" not found`;
+// Clear refusals in the page voice (shown as they are; the API answers 403 / 409 instead)
+export const CANT_DELETE_SELF = "You can't delete your own account.";
+export const CANT_DEMOTE_SELF = "You can't remove your own admin role.";
+export const LAST_ADMIN = "The last admin can't be removed. Make another user admin first.";
 
 // Validation rule shared with ApiUserController: "name" must be a non-empty string.
 // When required is false (partial updates), "name" may be left out, but can't be blank if given.
@@ -58,7 +63,9 @@ async function safely<T>(action: () => Promise<T>): Promise<T | { error: string 
 
 // Creates a user. Returns { user } on success,
 // or { error } if "name" is missing or blank, "age" isn't a whole number, or saving failed.
-async function createForModel(data: Partial<UserData>): Promise<UserResult> {
+// Only an admin adds people (lib/auth/permissions.ts); `viewer` is the logged-in user.
+async function createForModel(viewer: Account, data: Partial<UserData>): Promise<UserResult> {
+  if (!canAddUser(viewer)) return { error: NOT_ALLOWED };
   const error = validateName(data, true) ?? validateAge(data);
   if (error) return { error };
 
@@ -78,7 +85,9 @@ export async function getById(id: number | string): Promise<UserResult> {
 
 // Changes only the given fields. Returns { user } on success, or { error } if the user doesn't
 // exist, "name" is given but blank, "age" isn't a whole number, or saving failed.
-async function updateForModel(id: number | string, partialData: PartialUserData): Promise<UserResult> {
+// Own profile, or an admin ("own" rule — checked here, with the id).
+async function updateForModel(viewer: Account, id: number | string, partialData: PartialUserData): Promise<UserResult> {
+  if (!canEditUser(viewer, toId(id))) return { error: NOT_ALLOWED };
   const error = validateName(partialData, false) ?? validateAge(partialData);
   if (error) return { error };
 
@@ -89,12 +98,33 @@ async function updateForModel(id: number | string, partialData: PartialUserData)
 }
 
 // Deletes the user. Returns { id } on success, or { error } if there is none or deleting failed.
-async function remove(id: number | string): Promise<DeleteResult> {
+// Only an admin deletes a user — never themselves; and the last admin can never be removed.
+async function remove(viewer: Account, id: number | string): Promise<DeleteResult> {
   const numericId = toId(id);
-  return safely(async () =>
-    (await UserModel.deleteUser(numericId)) ? { id: numericId } : { error: notFoundMessage(id) },
-  );
+  if (viewer.id === numericId) return { error: CANT_DELETE_SELF };
+  if (!canDeleteUser(viewer, numericId)) return { error: NOT_ALLOWED };
+  return safely(async () => {
+    const result = await UserModel.deleteUser(numericId);
+    if (result === "last-admin") return { error: LAST_ADMIN };
+    return result ? { id: numericId } : { error: notFoundMessage(id) };
+  });
 }
+
+// Changes a user's role (the admin panel): an admin only, never their own admin role, and never the
+// last admin. Returns { user: account } or { error } in the page voice.
+async function changeRoleForModel(viewer: Account, id: number | string, role: string): Promise<{ account: Account } | { error: string }> {
+  const numericId = toId(id);
+  if (viewer.id === numericId && role !== "admin") return { error: CANT_DEMOTE_SELF };
+  if (!canChangeRole(viewer, numericId, role)) return { error: NOT_ALLOWED };
+  return safely(async () => {
+    const result = await UserModel.setUserRole(numericId, role);
+    if ("account" in result) return { account: result.account };
+    if (result.error === "last-admin") return { error: LAST_ADMIN };
+    if (result.error === "invalid-role") return { error: "Choose Graduate or Admin." };
+    return { error: notFoundMessage(id) };
+  });
+}
+export const changeRole = withPageMessages(changeRoleForModel);
 
 // "delete" is a reserved word, so the function is named remove and exported as delete:
 // callers use UserController.delete(id).

@@ -144,6 +144,15 @@ export function CheckIcon(props: IconProps) {
   );
 }
 
+// Opens downwards (a dropdown: the account menu, the select boxes)
+export function ChevronDownIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="m6 9 6 6 6-6" />
+    </Icon>
+  );
+}
+
 // No (a rejected application)
 export function CrossIcon(props: IconProps) {
   return (

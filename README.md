@@ -55,7 +55,7 @@ This project is being built incrementally over the semester. Status is updated w
 - [x] **Week 6 — Applications: table, model and API** — migration `005_create_applications` creates the `applications` join table (users ↔ job postings, **many-to-many**, `ON DELETE CASCADE` on both sides, one application per user and posting); the Application Model with its rules (`lib/models/application.ts`); and a JSON API through `ApiApplicationController`: nested routes `GET` / `POST /api/jobs/{id}/applications` and `GET /api/users/{id}/applications`, direct routes `GET /api/applications` and `GET` / `PATCH` (status only) / `DELETE /api/applications/{id}`. Applying twice gives **409**
 - [x] **Week 6 — Job posting and application pages** — the same MVC pattern as the announcement pages: `JobPostingController` / `ApplicationController` (page side), views in `lib/views/jobs/` and `lib/views/applications/`, and Server Actions in `app/jobs/actions.ts`. `/jobs` (list), `/jobs/new` (create), `/jobs/{id}` (detail with an **Applications** section: applicant name and email, status, date; add an application by choosing a user, change the status, remove it) and `/jobs/{id}/edit`; a read-only **Applications** section on `/users/{id}`; **Jobs** in the home page navigation
 - [x] **Week 6 — Basic UIs for job postings and applications** — one design for the whole app in the İstanbul Üniversitesi colors (green `#00733e`, yellow `#fdd525`, read from the logo): **design tokens** in `app/globals.css`, shared UI pieces in `lib/views/ui/` (Button, Card, Badge / StatusBadge, PageHeader, Table, form fields, EmptyState), a site header with the logo and the main navigation (current page highlighted), job postings shown as job-listing cards, and a new **`/applications`** page listing every application ([🎨 Design and theme](#-design-and-theme))
-- [x] **Week 7 — Middleware** — every JSON API request now passes one line of middlewares, each written once in `lib/middleware/`: **logger → error handler → 404 guard → controller → model**; the pages get a log line, a shared 404 page and 308 redirects from `proxy.ts` ([🧩 Middleware](#-middleware)):
+- [x] **Week 7 — Middleware** — every JSON API request now passes one line of middlewares, each written once in `lib/middleware/`: **logger → error handler → (Week 10: auth →) 404 guard → controller → model**; the pages get a log line, a shared 404 page and 308 redirects from `proxy.ts` ([🧩 Middleware](#-middleware)):
   - [x] **Invalid requests tested (task 1)** — wrong ids, missing rows, broken bodies, missing fields, unknown paths and wrong methods were sent from Postman; what the API answers to each is in [Invalid requests: what the API answers](#invalid-requests-what-the-api-answers)
   - [x] **Job posting rules designed (task 2)** — new fields (`city`, `description`, `employment_type`, `status`, `deadline`), stricter rules checked by the Model and the database, a 400 that lists every broken field, and no applications to a **closed** posting, designed in [ddd.md](ddd.md#job-posting-rules-planned). **Planned — not implemented yet:** migration `006` and the code come in later tasks
   - [x] **Logger middleware (task 3)** — every API request writes one line to the terminal (`10:20:30 POST /api/users 201 18ms`: Istanbul time, method, path without the query, the real status, the duration), from a middleware written once in `lib/middleware/` and put in front of every API route handler ([🧩 Middleware](#-middleware))
@@ -65,6 +65,15 @@ This project is being built incrementally over the semester. Status is updated w
   - [x] **Error log file (task 6)** — every 500 / 503 caught by the error handler is also appended to `logs/error.log` (Istanbul date and time, method, path, status, error and stack), which Docker mounts into the project folder and git ignores ([🧩 Middleware](#-middleware))
   - [x] **404 page and redirects (task 7)** — one shared "not found" look for every page 404 (a generic `app/not-found.tsx` with the asked-for path and links to the main pages; the section pages have their own text, and an invalid id like `/jobs/abc` says so), and **308** redirects to the canonical page URL (`/job/3` → `/jobs/3`, `/Jobs` → `/jobs`, `/jobs/` → `/jobs`) ([🔀 The 404 page and redirects](#-the-404-page-and-redirects))
   - [x] **Dockerfile fix** — the image runs as the `node` user, so it now creates `.next/cache` and `logs/` and gives them to `node`: `next/image` can cache the logo (no more `EACCES` on `.next/cache`) and the error handler can write `logs/error.log`. `public/` is copied into the image, so `/logo.png` works in Docker
+- [x] **Week 10 — Authentication** — accounts and roles: sign-up, login and logout with a JWT, the auth middleware (401 / 403) on every route, page and Server Action, job posting owners, the admin panel, menus by role and personal pages ([🔐 Auth](#-auth))
+  - [x] **Users and roles designed (task 1)** — who may do what (guest, graduate, admin), login with a JWT, the auth middleware (401 / 403) and job posting owners, decided once in [ddd.md](ddd.md#-users-roles-and-permissions) — then built in tasks 2–7
+  - [x] **Sign-up (task 2)** — migration `007_add_user_roles_and_passwords` (`role`, default `graduate`; `password_hash`; `graduation_year`; one account per email), the sign-up rules in the User Model (`registerUser`: every broken field at once, the password hashed with **bcryptjs**, the role always `graduate`), **`POST /api/register`** (201 / 400 `validation failed` / 409) and the **`/register`** page with a **Create account** link in the header ([🔐 Auth](#-auth)). The seed gives its users the password from `SEED_USER_PASSWORD`
+  - [x] **Login and logout (task 3)** — `POST /api/login` gives a **JWT** (HS256 with `JWT_SECRET`, `jose`; payload `sub`, `role`, `iat`, `exp`; 1 day), the same **401** for every failed login, `GET /api/me` with `Authorization: Bearer` (role from the database); the **`/login`** page keeps the token in an **httpOnly** cookie, the header shows the user's name and a **Log out** button ([🔐 Auth](#-auth)).
+  - [x] **Auth middleware and job posting owners (task 4)** — the bouncer (`lib/middleware/auth.ts`) checks the card before the route: **logger → error handler → auth → 404 guard → controller**; a guest gets **401** `"login required"`, a logged-in user without the right **403** `"not allowed"`. The permissions table is written once (`lib/auth/permissions.ts`) and applied to every API route, page and Server Action; protected pages send guests to `/login?next=…`, and a designed **403 page** says "You don't have access to this page.". Migration `008_add_job_postings_created_by`: a job posting has an **owner** again (from the token, `ON DELETE SET NULL`); `POST /api/users/{id}/jobs` is back ([🔐 Auth](#-auth))
+  - [x] **Admin panel (task 5)** — `npm run seed:admin` makes you admin (`ADMIN_EMAIL` / `ADMIN_PASSWORD` from `.env`; safe to run twice, never prints the password, also in production), and **`/admin`** (admins only): an overview with the counts and the newest items, users (search, change the role, edit, delete — never your own admin role, never yourself, never the last admin), job postings (owner, applications count, set the owner, edit, delete), applications (status, remove) and announcements. A graduate can't apply to their own posting (question 46). **Admin** appears in the header for admins only ([🧰 Make yourself admin](#-make-yourself-admin))
+  - [x] **Menus by role (task 6)** — one list of menu items (`lib/navigation.ts`) builds the header, its account part and the footer; each item asks `lib/auth/permissions.ts` who may see it, so the menu never shows a link the server would refuse. Guests, graduates and admins each see their own menu; a Menu button on a phone ([Menus by role](#menus-by-role))
+  - [x] **Personal area (task 7)** — `/me`: my profile (edit name, department, city, graduation year; change my password — the current one must be right), my applications (status, Withdraw) and my job postings (applications count, Edit, Delete, applicants — the owner may accept or reject them, question 47), plus `PATCH /api/me`, `PUT /api/me/password`, `GET /api/me/applications` and `GET /api/me/jobs`. Always the logged-in user's own data, never an id from the URL or the body ([Your personal area](#personal-pages-and-the-admin-panel))
+  - [x] **Docs (task 8)** — the [🔐 Auth](#-auth) section, the "Run from zero" steps with auth, and ddd.md brought up to date
 
 **Open items** (planned, not implemented yet):
 
@@ -82,12 +91,33 @@ alumni/
 ├── app/                              # Next.js App Router — every folder is a URL segment
 │   ├── layout.tsx                    # Root layout shared by all pages: the site header (logo + navigation) above every page and the site footer below it
 │   ├── not-found.tsx                 # The generic 404 page: any URL no page matches (status 404)
+│   ├── forbidden.tsx                 # The 403 page: "You don't have access to this page." (forbidden(), for a logged-in user)
 │   ├── error.tsx                     # The designed 500 page for browsers (a page failed on the server)
 │   ├── global-error.tsx              # The same 500 page when even the root layout fails (own <html>)
 │   ├── globals.css                   # Tailwind CSS + the DESIGN TOKENS (colors, fonts, radius, shadows) — change the theme here
 │   ├── favicon.ico                   # Browser tab icon
 │   ├── page.tsx                      # GET /               homepage: "IU Alumni", the promise, the numbers, the newest postings and announcements → HomeController
 │   ├── about/page.tsx                # /about              what IU Alumni is, who it is for, what you can do
+│   ├── register/
+│   │   ├── page.tsx                  # GET /register       "Create an account" form (public)  → RegisterController (on submit)
+│   │   ├── actions.ts                # Server Action       registerAction                     → RegisterController
+│   │   └── done/page.tsx             # GET /register/done  "Your account is ready. You can log in now." → /login
+│   ├── me/                           # the personal area (logged in; always YOUR data — no id in the URL)
+│   │   ├── page.tsx                  # GET /me             my profile + Change password       → MeController
+│   │   ├── edit/page.tsx             # GET /me/edit        edit my name, department, city, graduation year
+│   │   ├── applications/page.tsx     # GET /me/applications  my applications, Withdraw
+│   │   ├── jobs/page.tsx             # GET /me/jobs        my job postings and their applicants (accept / reject)
+│   │   └── actions.ts                # Server Actions: profile, password, withdraw, delete posting, applicant status
+│   ├── admin/                        # the admin panel (admins only; every page and action calls requireAdmin)
+│   │   ├── page.tsx                  # GET /admin          overview: counts and newest items   → AdminController
+│   │   ├── users/page.tsx            # GET /admin/users    users table (?q= search), role, edit, delete
+│   │   ├── jobs/page.tsx             # GET /admin/jobs     job postings: owner, applications count, set owner
+│   │   ├── applications/page.tsx     # GET /admin/applications  every application: status, remove
+│   │   ├── announcements/page.tsx    # GET /admin/announcements  post, edit, delete
+│   │   └── actions.ts                # Server Actions: change role, delete user, set owner, delete posting / application / announcement
+│   ├── login/
+│   │   ├── page.tsx                  # GET /login          the login form (public, ?next=)  → AuthController (on submit)
+│   │   └── actions.ts                # Server Actions      loginAction (sets the cookie), logoutAction (deletes it)
 │   ├── users/
 │   │   ├── page.tsx                  # GET /users          the table of users, "Add a graduate" → UserController
 │   │   ├── new/
@@ -130,12 +160,19 @@ alumni/
 │       ├── [...path]/route.ts        # /api/<anything else>  catch-all: JSON 404 "No route matches METHOD /path"
 │       ├── users/route.ts            # /api/users          list & create users (JSON)     → ApiUserController
 │       ├── users/[id]/route.ts       # /api/users/{id}     get, replace, update, delete   → ApiUserController
+│       ├── register/route.ts         # /api/register       sign up (public, JSON 201)     → ApiRegisterController
+│       ├── login/route.ts            # /api/login          log in → { token } (JWT)       → ApiAuthController
+│       ├── me/route.ts               # /api/me             GET the logged-in user, PATCH your profile → ApiAuthController / ApiMeController
+│       ├── me/password/route.ts      # /api/me/password    PUT: change your password      → ApiMeController
+│       ├── me/applications/route.ts  # /api/me/applications  your applications           → ApiMeController
+│       ├── me/jobs/route.ts          # /api/me/jobs        the postings you own + applicants → ApiMeController
 │       ├── announcements/route.ts    # /api/announcements  list & create (JSON)           → ApiAnnouncementController
 │       ├── announcements/[id]/route.ts  # /api/announcements/{id}  get, replace, update, delete → ApiAnnouncementController
 │       ├── jobs/route.ts             # /api/jobs           list & create job postings (JSON)  → ApiJobPostingController
 │       ├── jobs/[id]/route.ts        # /api/jobs/{id}      get, update (PATCH), delete        → ApiJobPostingController
 │       ├── jobs/[id]/applications/route.ts   # /api/jobs/{id}/applications   list & apply (nested)   → ApiApplicationController
 │       ├── users/[id]/applications/route.ts  # /api/users/{id}/applications  a user's applications    → ApiApplicationController
+│       ├── users/[id]/jobs/route.ts          # /api/users/{id}/jobs          post a job owned by {id}  → ApiJobPostingController
 │       ├── applications/route.ts             # /api/applications             list all applications   → ApiApplicationController
 │       ├── applications/[id]/route.ts        # /api/applications/{id}        get, status (PATCH), delete → ApiApplicationController
 │       └── swagger/
@@ -143,11 +180,13 @@ alumni/
 │           └── SwaggerView.tsx       # Client component that renders Swagger UI
 ├── lib/
 │   ├── db.ts                         # Shared PostgreSQL connection pool + query(text, params) helper
+│   ├── navigation.ts                 # THE MENU: every menu item once (label, link, header/footer, who sees it — via permissions.ts)
 │   ├── middleware/                   # API middlewares, written once, in front of every API route handler
-│   │   ├── index.ts                  # The middleware lines: withApiMiddleware (logger + error handler), withExistingResource (+ 404 guard)
+│   │   ├── index.ts                  # The middleware lines: withApiMiddleware(handler, access) (logger + error handler + auth), withExistingResource(resource, access) (+ 404 guard)
 │   │   ├── chain.ts                  # chain(...middlewares): puts middlewares in a line, in order
 │   │   ├── logger.ts                 # withLogger: one line per API request (+ writeLogLine / logPageRequest for pages)
 │   │   ├── errorHandler.ts           # withErrorHandler: unexpected errors → 503 / 500 safe JSON, stack logged once
+│   │   ├── auth.ts                   # The bouncer: withAuth (401), requireRole (403), PUBLIC / LOGGED_IN / only(); requireLogin / allowOnly for pages
 │   │   └── notFoundGuard.ts          # withExists(resource): 404 { error, reason } if the [id] in the URL doesn't exist
 │   ├── routing/
 │   │   └── pageRedirect.ts           # canonicalPagePath(): the 308 redirect rules for page URLs (used by proxy.ts)
@@ -155,12 +194,27 @@ alumni/
 │   │   └── errorFile.ts              # appendErrorEntry(): appends one 500 / 503 entry to logs/error.log
 │   ├── http/
 │   │   ├── notFound.ts               # notFound(reason): the ONE JSON 404 shape { "error": "not found", "reason": … }
-│   │   └── serverError.ts            # internalError() → 500, serviceUnavailable() → 503: the 5xx shapes
+│   │   ├── serverError.ts            # internalError() → 500, serviceUnavailable() → 503: the 5xx shapes
+│   │   ├── validationFailed.ts       # validationFailed(fields): 400 { "error": "validation failed", "fields": … } (register, login)
+│   │   ├── unauthorized.ts           # invalidLogin(), loginRequired(): the 401 shapes
+│   │   └── forbidden.ts              # notAllowed(): the 403 shape { "error": "not allowed" }
+│   ├── auth/
+│   │   ├── token.ts                  # signToken / verifyToken: the JWT (HS256, JWT_SECRET, 1 day; jose)
+│   │   ├── session.ts                # the login cookie (httpOnly), accountForToken() and getCurrentUser()
+│   │   ├── permissions.ts            # WHO MAY DO WHAT, written once: canEditUser, canEditJobPosting, canApply, …
+│   │   └── requestUser.ts            # hands the logged-in user from the auth middleware to the controller
 │   ├── controllers/
 │   │   ├── databaseErrors.ts         # Turns database errors caused by the sent data into clear 400 messages
 │   │   ├── pageMessages.ts           # The page wording (BRAND.md voice) for the messages people see; the API keeps its own
 │   │   ├── ApiUserController.ts      # User CRUD for the JSON API: Request in, NextResponse.json out
 │   │   ├── UserController.ts         # User CRUD for pages: plain arguments in, { user } / { error } out
+│   │   ├── ApiRegisterController.ts  # Sign-up for the JSON API: POST /api/register → 201 / 400 / 409
+│   │   ├── ApiAuthController.ts      # POST /api/login → { token } / 401, GET /api/me → { id, name, role } / 401
+│   │   ├── MeController.ts           # The personal area (/me): my profile, password, applications, postings
+│   │   ├── ApiMeController.ts        # PATCH /api/me, PUT /api/me/password, GET /api/me/applications, /api/me/jobs
+│   │   ├── AdminController.ts        # The admin panel: overview counts, the tables, setOwner (the rest reuses the page controllers)
+│   │   ├── AuthController.ts         # The /login page: login(), safeNextPath(), currentUser() for the header
+│   │   ├── RegisterController.ts     # Sign-up for the /register page: { userId } / { fields } / { error }
 │   │   ├── ApiAnnouncementController.ts  # Announcement CRUD for the JSON API: Request in, NextResponse.json out
 │   │   ├── AnnouncementController.ts # Announcement CRUD for pages: plain arguments in, { announcement } / { error } out
 │   │   ├── ApiJobPostingController.ts  # Job posting API: Request in, NextResponse.json out (status codes only, no rules)
@@ -174,6 +228,12 @@ alumni/
 │   │   ├── jobPosting.ts             # JobPosting Model: rules + CRUD in plain SQL on job_postings
 │   │   └── application.ts            # Application Model: rules + CRUD in plain SQL on applications
 │   ├── views/
+│   │   ├── me/                       # The personal area: MeShell (band + tabs), ProfileView, ProfileEditForm, PasswordForm, MyApplicationsView, MyJobPostingsView
+│   │   ├── admin/                    # The admin panel: AdminShell (band + AdminNav), the tables, RoleForm, OwnerForm (markup only)
+│   │   ├── auth/
+│   │   │   └── LoginForm.tsx         # The login form: one message for a failed login, email kept, password never (markup only)
+│   │   ├── register/
+│   │   │   └── RegisterForm.tsx      # The sign-up form: each error under its field; passwords never refilled (markup only)
 │   │   ├── home/
 │   │   │   └── HomeView.tsx          # The homepage: two-column hero (Recently joined), stats strip, people, job cards, department bars, announcements (markup only)
 │   │   ├── ui/                       # Shared UI pieces, built once and used by every view and page (markup only)
@@ -185,6 +245,7 @@ alumni/
 │   │   │   ├── Field.tsx             # Field (label + control + hint / error), Input, Textarea, Select, FormMessage
 │   │   │   ├── EmptyState.tsx        # What an empty list shows
 │   │   │   ├── NotFoundView.tsx      # The ONE look of every 404 page: title, reason, asked-for path, links
+│   │   │   ├── ForbiddenView.tsx     # The 403 page: "You don't have access to this page." and a button home
 │   │   │   ├── SectionNotFound.tsx   # A section's 404 page: its own text, or the invalid-id text (Client Component)
 │   │   │   ├── ServerErrorView.tsx   # The 500 page's look: what happened, "Try again", a link home
 │   │   │   ├── RequestedPath.tsx     # Shows the asked-for path with usePathname (Client Component)
@@ -228,8 +289,9 @@ alumni/
 │   │   │   ├── JobPostingEditForm.tsx        # "Edit job posting" form, pre-filled, same look as "Post a job" (markup only)
 │   │   │   └── DeleteJobPostingButton.tsx    # Delete button that asks for confirmation (markup only)
 │   │   └── applications/
-│   │       ├── JobApplicationsView.tsx       # A posting's Applications: table (applicant, status badge, actions) + the "Add application" form, or the empty state (markup only)
-│   │       ├── ApplicationCreateForm.tsx     # "Add application" form: choose a graduate or student — the page's one primary button (markup only)
+│   │       ├── JobApplicationsView.tsx       # A posting's Applicants (admins only): table (applicant, status badge, actions), or the empty state (markup only)
+│   │       ├── JobApplyPanel.tsx             # The Apply panel for everyone else: "Log in to apply", Apply, or your application + Withdraw
+│   │       ├── ApplicationCreateForm.tsx     # The "Apply for this job" button — no user field: the applicant is the logged-in user (markup only)
 │   │       ├── ApplicationListView.tsx       # Table on /applications: applicant, job posting, status, date + status form / Remove (markup only)
 │   │       ├── ApplicationStatusForm.tsx     # Status dropdown + Update for one application (markup only)
 │   │       ├── DeleteApplicationButton.tsx   # Remove button that asks for confirmation (markup only)
@@ -249,10 +311,15 @@ alumni/
 │   ├── 004_drop_job_postings_user_id.up.sql    # Removes the owner column job_postings.user_id (+ its FK and index)
 │   ├── 004_drop_job_postings_user_id.down.sql  # Adds user_id back — nullable and empty (old owners are lost)
 │   ├── 005_create_applications.up.sql     # Creates the applications join table (users ↔ job_postings, CASCADE, unique pair)
-│   └── 005_create_applications.down.sql   # Drops it again
+│   ├── 005_create_applications.down.sql   # Drops it again
+│   ├── 007_add_user_roles_and_passwords.up.sql    # users: role, password_hash, graduation_year; one account per email (006 is reserved)
+│   ├── 007_add_user_roles_and_passwords.down.sql  # Drops them again
+│   ├── 008_add_job_postings_created_by.up.sql     # job_postings.created_by: the owner (FK users, ON DELETE SET NULL, indexed)
+│   └── 008_add_job_postings_created_by.down.sql   # Drops it again
 ├── scripts/
 │   ├── migrate.mjs                   # Migration runner: npm run migrate / npm run migrate:down
 │   ├── seed.mjs                      # Seed script: npm run seed / npm run seed:fresh
+│   ├── seed-admin.mjs                # Make an admin: npm run seed:admin (ADMIN_EMAIL / ADMIN_PASSWORD from .env; also in production)
 │   ├── factories/
 │   │   ├── userFactory.mjs           # Builds sample users (makeUser, makeUsers)
 │   │   ├── announcementFactory.mjs   # Builds sample announcements (makeAnnouncement, makeAnnouncements)
@@ -281,7 +348,7 @@ alumni/
 ├── Dockerfile                        # Builds the app and runs it in production mode (npm start) on port 3000, as the node user (copies public/ for the logo; .next/cache and logs/ belong to node, so next/image can cache and logs/error.log can be written)
 ├── docker-compose.yml                # `docker compose up`: db (port 5432, pgdata volume) → migrate (runs once) → app (port 3000, ./logs mounted for logs/error.log); seed (on demand, "seed" profile)
 ├── .dockerignore                     # Keeps node_modules, .next, .git, .env files and logs/ out of the image
-├── .env.example                      # Development defaults for the database settings (copy to .env to change them)
+├── .env.example                      # Development defaults for the database settings and SEED_USER_PASSWORD (placeholders; copy to .env to change them)
 ├── .gitignore                        # Keeps node_modules, .next, .env files and logs/* (all but logs/.gitkeep) out of git
 └── README.md
 ```
@@ -337,7 +404,7 @@ Route / Page / Server Action  →  Controller  →  Model  →  lib/db.ts  →  
 | `GET /jobs/{id}` | `app/jobs/[id]/page.tsx` → renders `JobPostingDetailView` + `JobApplicationsView` | `JobPostingController.getById`, `ApplicationController.getAllForJob`, `UserController.getAll` (the dropdown) | `lib/models/jobPosting.ts`, `lib/models/application.ts`, `lib/models/user.ts` |
 | `GET /jobs/{id}/edit`, then save | `app/jobs/[id]/edit/page.tsx` → renders `JobPostingEditForm`; Server Action `updateJobPostingAction` | `JobPostingController.getById` / `update` | `lib/models/jobPosting.ts` |
 | Job posting **Delete** button | Server Action `deleteJobPostingAction` in `app/jobs/actions.ts` | `JobPostingController.delete` | `lib/models/jobPosting.ts` |
-| **Add application** / **Update** (status) / **Remove** on `/jobs/{id}` | Server Actions `createApplicationAction` / `updateApplicationStatusAction` / `deleteApplicationAction` in `app/jobs/actions.ts` | `ApplicationController.createForJob` / `updateStatus` / `delete` | `lib/models/application.ts` |
+| **Apply** / **Update** (status) / **Remove** · **Withdraw** on `/jobs/{id}` | Server Actions `createApplicationAction` / `updateApplicationStatusAction` / `deleteApplicationAction` in `app/jobs/actions.ts` | `ApplicationController.createForJob` / `updateStatus` / `delete` | `lib/models/application.ts` |
 | The **Applications** section on `GET /users/{id}` | `app/users/[id]/page.tsx` → also renders `UserApplicationsView` | `ApplicationController.getAllForUser` | `lib/models/application.ts` |
 | `GET /applications` (and its **Update** / **Remove** buttons) | `app/applications/page.tsx` → renders `ApplicationListView`; the same Server Actions as `/jobs/{id}` (`updateApplicationStatusAction`, `deleteApplicationAction` in `app/jobs/actions.ts`) | `ApplicationController.getAll` / `updateStatus` / `delete` | `lib/models/application.ts` |
 
@@ -386,6 +453,73 @@ The mapping is loose in a few places. Next.js itself does the job of a router/fr
 
 Both sides go through the same User Model, so a change made on one side shows up on the other straight away.
 
+#### Sign-up (register)
+
+**Page (RegisterController)** — public:
+
+| Method / action | URL | CRUD |
+|---|---|---|
+| `GET` | `/register` | The "Create an account" form (name, email, password, confirm password required; graduation year, department, city optional) |
+| Server Action `registerAction` (form `POST`) | `/register` | **Create** a graduate — each error under its field (passwords come back empty), or redirects (303 without JavaScript) to `/register/done` |
+| `GET` | `/register/done` | "Your account is ready. You can log in now." with a **Log in** button |
+
+**API (ApiRegisterController)** — public:
+
+| Method | URL | CRUD |
+|---|---|---|
+| `POST` | `/api/register` | **Create** a graduate (JSON or form-data): **201** + the user, **400** `validation failed` with every broken field, **409** email taken |
+
+#### Login and logout
+
+**Page (AuthController)** — public:
+
+| Method / action | URL | What it does |
+|---|---|---|
+| `GET` | `/login` | The login form (email, password); `?next=/path` = where to go afterwards |
+| Server Action `loginAction` (form `POST`) | `/login` | Checks the email and password; on success sets the `auth_token` cookie and redirects (303 without JavaScript) to the safe `next` path or `/`; otherwise "The email or password is not correct." |
+| Server Action `logoutAction` (form `POST`) | any page (the header's **Log out** button) | Deletes the cookie and redirects to `/` with the one-time message "You are logged out." (a flash cookie, shown once) |
+
+**API (ApiAuthController)** — JSON:
+
+| Method | URL | What it does |
+|---|---|---|
+| `POST` | `/api/login` | `{ email, password }` → **200** `{ token }` or **401** `{ "error": "invalid email or password" }` |
+| `GET` | `/api/me` | `Authorization: Bearer <token>` → **200** `{ id, name, role }` or **401** `{ "error": "login required" }` |
+
+
+#### Personal area
+
+**Pages (MeController)** — logged in only (a guest → `/login?next=…`); always the logged-in user's own data:
+
+| Method / action | URL | What it does |
+|---|---|---|
+| `GET` | `/me` | My profile and the Change password form |
+| Server Action `changePasswordAction` (form `POST`) | `/me` | Change my password (the current one must be right) |
+| `GET` | `/me/edit` | Edit my profile |
+| Server Action `updateProfileAction` | `/me/edit` | Save name, department, city, graduation year; then back to `/me` |
+| `GET` | `/me/applications` | My applications |
+| Server Action `withdrawApplicationAction` | `/me/applications` | Withdraw one of my applications |
+| `GET` | `/me/jobs` | My job postings and their applicants |
+| Server Actions `updateApplicationStatusAction`, `deleteJobPostingAction` | `/me/jobs` | Accept / reject an applicant to my posting; delete my posting |
+
+**API (ApiMeController)** — logged in (token): `PATCH /api/me`, `PUT /api/me/password`, `GET /api/me/applications`, `GET /api/me/jobs`.
+
+#### Admin panel
+
+**Pages (AdminController + the page controllers)** — admins only (a guest → `/login?next=…`, a graduate → the 403 page):
+
+| Method / action | URL | What it does |
+|---|---|---|
+| `GET` | `/admin` | Overview: the counts and the newest items |
+| `GET` | `/admin/users` (`?q=`) | The users table with search |
+| Server Actions `changeRoleAction`, `deleteUserAction` (form `POST`) | `/admin/users` | Change a role; delete a user (never your own admin role / yourself; never the last admin) |
+| `GET` | `/admin/jobs` | The job postings table (owner, applications count) |
+| Server Actions `setOwnerAction`, `deleteJobPostingAction` | `/admin/jobs` | Set or change the owner; delete a posting |
+| `GET` | `/admin/applications` | Every application |
+| Server Actions `updateApplicationStatusAction`, `deleteApplicationAction` | `/admin/applications` | Change the status; remove |
+| `GET` | `/admin/announcements` | The announcements table (posting and editing use `/announcements/new` and `/announcements/{id}/edit`) |
+| Server Action `deleteAnnouncementAction` | `/admin/announcements` | Delete an announcement |
+
 #### Announcements
 
 **Pages (AnnouncementController)** — HTML for people using a browser:
@@ -431,13 +565,13 @@ Both sides go through the same Announcement Model, so a change made on one side 
 
 | Method | URL | CRUD | Success / errors |
 |---|---|---|---|
-| `POST` | `/api/jobs` | **Create** — `title` and `company` from the body; job postings have **no owner** | **201** · 400 invalid data |
+| `POST` | `/api/jobs` | **Create** (logged in) — `title` and `company` from the body; the **owner** (`createdBy`) is the logged-in user | **201** · 400 invalid data · 401 |
 | `GET` | `/api/jobs` | **Read** — all postings, newest first | 200 |
 | `GET` | `/api/jobs/{id}` | **Read** — one posting | 200 · 400 invalid id · 404 "No job posting with id …" |
 | `PATCH` | `/api/jobs/{id}` | **Update** — only `title` / `company` | 200 · 400 · 404 "No job posting with id …" |
 | `DELETE` | `/api/jobs/{id}` | **Delete** | **204** (no body) · 400 · 404 "No job posting with id …" |
 
-Deleting a user doesn't delete any job posting (postings have no owner). Users and postings are linked only through **applications** (below).
+A job posting has an **owner** (`createdBy`, migration 008): the user who posted it. Only the owner or an admin may change or delete it; `POST /api/users/{id}/jobs` posts for yourself (an admin: for anyone). Deleting a user doesn't delete their postings — the owner becomes empty ("No owner"). Users apply to postings through **applications** (below).
 
 #### Applications
 
@@ -446,7 +580,7 @@ Deleting a user doesn't delete any job posting (postings have no owner). Users a
 | Method / action | URL | CRUD |
 |---|---|---|
 | `GET` | `/jobs/{id}` | **Read** — the posting's applications, newest first: applicant name (links to `/users/{id}`) and email, status, date |
-| Server Action `createApplicationAction` (form `POST`) | `/jobs/{id}` | **Create** — choose a user in the "Add application" form (status `pending`); "User already applied to this job posting" if they did |
+| Server Action `createApplicationAction` (form `POST`) | `/jobs/{id}` | **Create** — the **Apply for this job** button (a logged-in graduate, for themselves; status `pending`); "You have already applied to this job posting." if they did |
 | Server Action `updateApplicationStatusAction` (form `POST`) | `/jobs/{id}` | **Update** — the status only (`pending`, `accepted`, `rejected`) |
 | Server Action `deleteApplicationAction` (form `POST`) | `/jobs/{id}` | **Delete** — the Remove button (asks for confirmation) |
 | `GET` | `/users/{id}` | **Read** — the job postings this user applied to: title (links to `/jobs/{id}`), company, status, date |
@@ -556,7 +690,7 @@ alumni/
 │   ├── views/jobs/JobPostingEditForm.tsx       [View]  "Edit job posting" form
 │   ├── views/jobs/DeleteJobPostingButton.tsx   [View]  Delete button with confirmation
 │   ├── views/applications/JobApplicationsView.tsx     [View]  a posting's applications
-│   ├── views/applications/ApplicationCreateForm.tsx   [View]  "Add application" form
+│   ├── views/applications/ApplicationCreateForm.tsx   [View]  "Apply for this job" form
 │   ├── views/applications/ApplicationStatusForm.tsx   [View]  status dropdown + Update
 │   ├── views/applications/DeleteApplicationButton.tsx [View]  Remove button with confirmation
 │   ├── views/applications/UserApplicationsView.tsx    [View]  a user's applications (read-only)
@@ -596,7 +730,7 @@ alumni/
 | `app/announcements/[id]/not-found.tsx` | The "We couldn't find that announcement." page, returned with HTTP 404 for `/announcements/{id}` and `/announcements/{id}/edit`, in the shared 404 look (`SectionNotFound`); an invalid id (`abc`, `0`, `1.5`) shows "We couldn't find that page." with "“abc” isn't a … number, so this link can't be right." | View |
 | `app/jobs/page.tsx` | `GET /jobs` — calls `JobPostingController.getAll()` and `ApplicationController.getAll()` (counting each posting's applications from the existing list, no new query) and renders `JobPostingListView`; the header's one primary button **Post a job** goes to `/jobs/new` (none while the list is empty: the empty state has it). Renders on every request (`connection()`) | Page (Route → Controller → View) |
 | `app/jobs/new/page.tsx` | `GET /jobs/new` — renders `JobPostingCreateForm` with `createJobPostingAction` | Page (Route → View) |
-| `app/jobs/actions.ts` | The Server Actions behind the job posting and application forms. `createJobPostingAction` → `JobPostingController.create`, returns the error or redirects to `/jobs/{id}`; `updateJobPostingAction` → `update`, redirects to `/jobs/{id}`; `deleteJobPostingAction` → `delete`, redirects to `/jobs`. `createApplicationAction` → `ApplicationController.createForJob`, `updateApplicationStatusAction` → `updateStatus`, `deleteApplicationAction` → `delete`, each returning the error or refreshing the pages. Each calls `revalidatePath` after a change | Controller entry points (Server Actions) |
+| `app/jobs/actions.ts` | The Server Actions behind the job posting and application forms. `createJobPostingAction` → `JobPostingController.create`, returns the error or redirects to `/jobs/{id}`; `updateJobPostingAction` → `update`, redirects to `/jobs/{id}`; `deleteJobPostingAction` → `delete`, redirects to `/jobs`. `createApplicationAction` → `ApplicationController.createForJob` (apply, yourself), `updateApplicationStatusAction` → `updateStatus`, `deleteApplicationAction` → `delete`, each returning the error or refreshing the pages. Each action first calls `requireLogin` (a guest goes to `/login`), and the controller checks the permission; each calls `revalidatePath` after a change | Controller entry points (Server Actions) |
 | `app/jobs/[id]/page.tsx` | `GET /jobs/{id}` — calls `JobPostingController.getById(id)`, `ApplicationController.getAllForJob` and `UserController.getAll` (for the dropdown) and renders `JobPostingDetailView` + `JobApplicationsView`; unknown or invalid id → `notFound()`. Narrow detail layout; the tab shows the posting's title | Page (Route → Controller → View) |
 | `app/jobs/[id]/edit/page.tsx` | `GET /jobs/{id}/edit` — calls `JobPostingController.getById(id)` and renders `JobPostingEditForm` and a Delete button; unknown or invalid id → `notFound()` | Page (Route → Controller → View) |
 | `app/jobs/[id]/not-found.tsx` | The "We couldn't find that job posting." page, returned with HTTP 404 for `/jobs/{id}` and `/jobs/{id}/edit`, in the shared 404 look (`SectionNotFound`); an invalid id (`abc`, `0`, `1.5`) shows "We couldn't find that page." with "“abc” isn't a … number, so this link can't be right." | View |
@@ -634,12 +768,13 @@ alumni/
 | `lib/views/announcements/DeleteAnnouncementButton.tsx` | A small form with a **Delete** button: asks "Delete announcement …?" in the browser, runs the delete action, and shows its error (e.g. already deleted). Client Component | View |
 | `lib/views/announcements/formatDate.ts` | `formatShortDate`: an ISO date as a short date for display, e.g. `21 Oct 2026` (UTC) | View (helper) |
 | `lib/views/jobs/JobPostingListView.tsx` | The postings on `/jobs` as `JobCard`s (company initial, title, company, posted date, applications; the newest with the yellow strip and "New"), each linking to the posting's page (where Edit, Delete and the applicants are). An empty list shows `EmptyState` "No job postings yet. Be the first to post one." with its one button **Post a job** | View |
-| `lib/views/jobs/JobPostingDetailView.tsx` | The posting header card on `/jobs/{id}` (`DetailHeader`, over the page band): the company initial, the title, the company, chips for the posted / updated date and the applications count; **Edit** (secondary) and **Delete** (danger, asks first) — the page's one primary button is "Add application" below | View |
+| `lib/views/jobs/JobPostingDetailView.tsx` | The posting header card on `/jobs/{id}` (`DetailHeader`, over the page band): the company initial, the title, the company, chips for the owner ("Posted by …" or "No owner"), the posted / updated date and the applications count; **Edit** (secondary) and **Delete** (danger, asks first) — only for the owner or an admin | View |
 | `lib/views/jobs/JobPostingCreateForm.tsx` | The "Post a job" form on `/jobs/new`: title (required) and company (optional), one primary **Post job** button and **Cancel**. Shows the create action's validation error and keeps typed values after an error; on success the action redirects to the new posting. Client Component (`useActionState`) | View |
 | `lib/views/jobs/JobPostingEditForm.tsx` | The edit form on `/jobs/{id}/edit`: the same fields, hints and look as "Post a job", pre-filled with the posting's current values; shows the update action's validation error and keeps what was typed; **Save changes** and **Cancel** (Delete is in the page header). Client Component (`useActionState`) | View |
 | `lib/views/jobs/DeleteJobPostingButton.tsx` | A small form with a **Delete** button: asks "Delete job posting …? Its applications are deleted too." in the browser, runs the delete action, and shows its error. Client Component | View |
-| `lib/views/applications/JobApplicationsView.tsx` | The **Applicants** `Panel` of `/jobs/{id}`: the shared table (avatar + name → `/users/{id}` with email and applied date, a `StatusBadge`, and the right-aligned `ApplicationStatusForm` / `DeleteApplicationButton`), then the "Add application" form in a light box (the page's one primary button). With no applications: `EmptyState` "No one has applied yet." with the same form box right under it (it stays in the same place, so the form keeps its "Application added." message). With no users at all: a text link to add a graduate first | View |
-| `lib/views/applications/ApplicationCreateForm.tsx` | "Add application" form: a dropdown of all graduates and students and the **Add application** button (the page's one primary button). No card of its own (`JobApplicationsView` places it). Shows the action's error (e.g. "User already applied to this job posting") or "Application added.". Client Component (`useActionState`) | View |
+| `lib/views/applications/JobApplicationsView.tsx` | The **Applicants** `Panel` of `/jobs/{id}`: the shared table (avatar + name → `/users/{id}` with email and applied date, a `StatusBadge`, and the right-aligned `ApplicationStatusForm` / `DeleteApplicationButton`) — **admins only**. With no applications: `EmptyState` "No one has applied yet." | View |
+| `lib/views/applications/JobApplyPanel.tsx` | The **Apply** panel of `/jobs/{id}` for everyone else: a guest gets "Log in to apply"; a graduate the **Apply for this job** button (the page's one primary button), or their own application with **Withdraw** | View |
+| `lib/views/applications/ApplicationCreateForm.tsx` | The **Apply for this job** form: one button, **no user field** (the applicant is always the logged-in user, decided on the server). Shows the action's error or "You applied to this job posting.". Client Component (`useActionState`) | View |
 | `lib/views/applications/ApplicationStatusForm.tsx` | A status dropdown (`pending`, `accepted`, `rejected`) with an **Update** button for one application; shows the action's error. Client Component (`useActionState`) | View |
 | `lib/views/applications/DeleteApplicationButton.tsx` | A small form with a **Remove** button: asks "Remove …'s application?" in the browser, runs the delete action, and shows its error. Client Component | View |
 | `lib/views/applications/UserApplicationsView.tsx` | The read-only **Applications** `Panel` of `/users/{id}`: the shared table (company initial + job title → `/jobs/{id}`, company, status badge, short date). With none: `EmptyState` "No applications yet." with its one button **Browse job postings**, the page's only primary button | View |
@@ -647,6 +782,8 @@ alumni/
 | `lib/views/ui/` | Shared UI pieces used by every view and page, so no long class lists are repeated: `Button` / `ButtonLink` (primary, secondary, danger, and `onAction` / `onActionSecondary` for the green bands), `Card` (`cardClasses`), `Badge` / `StatusBadge` (Pending / Accepted / Rejected), `PageContainer`, `Table` (`Table`, `TableHead`, `Th`, `TableBody`, `Tr`, `Td`), `Field` (`Field`, `Input`, `Textarea`, `Select`, `FormMessage`), `EmptyState` (illustration, one action, optional secondary link), `TextLink`, `SiteHeader`, `NavLinks` and `SiteFooter`. Richer layer (DESIGN.md §9): `Hero`, `PageBand`, `DetailHeader`, `DateBlock`, `StatsStrip`, `BarList`, `Panel`, `Inset`, `LinkCard`, `Avatar`, `IconCircle`, `Chip`, the inline SVG `icons` and `EmptyIllustration`. Markup and theme-token classes only | View |
 | `public/logo.png` | The İstanbul Üniversitesi logo (unchanged), shown in the header with `next/image` (40 × 40, alt "İstanbul Üniversitesi logo") | View (static file) |
 | `lib/db.ts` | One shared `pg` connection pool, created lazily on the first query (so `npm run build` works without a database) and cached on `globalThis` (so dev hot reloads reuse it), plus the `query(text, params)` helper the Models use. Throws a clear error if `DATABASE_URL` is missing, and never logs the connection string | Model (data access) |
+| `lib/middleware/auth.ts` | The auth middleware (Week 10): `withAuth` reads the card (`Authorization: Bearer` or the login cookie), loads the user and role from the database and answers **401** `{ "error": "login required" }` on a route that needs a login; `requireRole(...roles)` answers **403** `{ "error": "not allowed" }`. Before the 404 guard. For pages and Server Actions: `requireLogin(path)` (→ `/login?next=…`) and `allowOnly(allowed)` (→ the 403 page) | Middleware |
+| `lib/auth/permissions.ts` | Who may do what (the ddd.md permissions table), **written once**: one function per rule, used by the middleware, the controllers, the pages and the Server Actions (the views only use the answers to hide buttons) | Rules |
 | `lib/middleware/notFoundGuard.ts` | The 404 guard: `withExists("user" \| "jobPosting" \| "application" \| "announcement")` reads the `[id]` from the route, asks the Model's get-by-id function whether the row exists, and answers `notFound("No … with id …")` **without calling the next step** if it doesn't. Ids that aren't whole numbers above 0 are left to the controller (today's answer); a failed lookup (e.g. the database is down) throws on to the error handler (503 / 500) | Middleware |
 | `lib/middleware/errorHandler.ts` | The error handler: `withErrorHandler` catches every error the guard, the route handler, the controller or a Model lets go. Database can't be reached (`ENOTFOUND`, `ECONNREFUSED`, timeouts, PostgreSQL class `08`, `57P01`–`57P03`, …) → `serviceUnavailable()` (503); data the database rejected (`23505`, `23503`, …) → today's 400; anything else → `internalError()` (500). Logs the full error with its stack **once**, with method and path; the body never contains it | Middleware |
 | `lib/log/errorFile.ts` | `appendErrorEntry({ method, path, status, error })`: appends one readable entry per server error (500 / 503) to `logs/error.log` — Istanbul date and time, method, path, status, the error's name and message, and its stack trace — separated by a line of `=`. Creates `logs/` if it is missing, only appends, and never throws (a failure is reported in the terminal; the request still gets its answer). Never writes bodies, headers, cookies or query values | Middleware (helper) |
@@ -661,7 +798,7 @@ alumni/
 | `lib/controllers/databaseErrors.ts` | Maps PostgreSQL error codes (e.g. `23505` unique violation, `23503` foreign key, `23514` check, `22003` out of range) to clear 400 messages: `clientErrorMessage` (used by the API's error handler) and `clientMessageFor` (the pages; it also logs any other error and the page shows a friendly message) | Controller (helper) |
 | `lib/controllers/pageMessages.ts` | The page wording (BRAND.md voice) for the messages the Models and controllers return — e.g. `"name" is required and must be a non-empty string` → "The name can't be empty.", `User with id "21" not found` → "We couldn't find that graduate or student. It may have been deleted." `withPageMessages` wraps the page controllers' create / update / delete; the Models and the JSON API keep their exact messages | Controller (helper) |
 | `lib/models/user.ts` | The User Model: `User` type and async CRUD functions `createUser`, `getAllUsers`, `getUserById`, `replaceUser`, `updateUser`, `deleteUser` in plain, parameterized SQL on the `users` table. `name`, `email`, `age`, `department` go to their columns, every other field to the `extra` jsonb column; users are returned flat, as before. No `Request` or `NextResponse`. Read-only counts for the homepage: `countUsers()`, `countDepartments()` (different non-blank departments, surrounding spaces ignored), `getNewestUsers(limit)` and `countUsersByDepartment(limit)` (users per department, the largest first) | Model |
-| `lib/models/jobPosting.ts` | The JobPosting Model: `JobPosting` type (`id`, `title`, `company`, `createdAt`, `updatedAt` — **no owner**), its **rules** in `validateJobPosting` (title required, trimmed, ≤ 200 characters; company optional, trimmed, ≤ 200; valid ids only), and async functions `createJobPosting(data)`, `getAllJobPostings`, `getJobPostingById`, `updateJobPosting`, `deleteJobPosting`. Returns result objects (`{ jobPosting }` or `{ error: "validation" \| "invalid-id" \| "not-found" }`), which `ApiJobPostingController` turns into status codes. Read-only, for the homepage: `getLatestJobPostings(limit)` (newest first, `LIMIT $1`) and `countJobPostings()` | Model |
+| `lib/models/jobPosting.ts` | The JobPosting Model: `JobPosting` type (`id`, `title`, `company`, `createdBy` — the owner, `createdAt`, `updatedAt`), its **rules** in `validateJobPosting` (title required, trimmed, ≤ 200 characters; company optional, trimmed, ≤ 200; valid ids only), and async functions `createJobPosting(data, ownerId)`, `getAllJobPostings`, `getJobPostingById`, `updateJobPosting`, `deleteJobPosting`. Returns result objects (`{ jobPosting }` or `{ error: "validation" \| "invalid-id" \| "not-found" }`), which `ApiJobPostingController` turns into status codes. Read-only, for the homepage: `getLatestJobPostings(limit)` (newest first, `LIMIT $1`) and `countJobPostings()` | Model |
 | `lib/models/application.ts` | The Application Model (also two read-only joins for the pages: `getApplicationsWithUsersByJobPostingId`, `getApplicationsWithJobPostingsByUserId`): `Application` type (`id`, `userId`, `jobPostingId`, `status`, `createdAt`, `updatedAt`), its **rules** in `validateApplication` / `validateStatus` (`userId` and `jobPostingId` required, valid ids only; `status` exactly `pending`, `accepted` or `rejected`, default `pending`; `id` / timestamps ignored), and async functions `createApplication`, `getAllApplications`, `getApplicationsByJobPostingId`, `getApplicationsByUserId`, `getApplicationById`, `updateApplicationStatus` (status only), `deleteApplication`. A missing user / posting and a second application to the same posting are caught by the **database** (foreign key `23503`, unique `23505`) and returned as `{ error: "user-not-found" \| "job-posting-not-found" \| "already-applied" }`, besides `"validation" \| "invalid-id" \| "not-found"`, which `ApiApplicationController` turns into status codes. Read-only, for the homepage: `countApplications()` | Model |
 | `lib/models/announcement.ts` | The Announcement Model: `Announcement` type and async CRUD functions `createAnnouncement`, `getAllAnnouncements` (newest first), `getAnnouncementById`, `replaceAnnouncement` (keeps `id` and `createdAt`), `updateAnnouncement`, `deleteAnnouncement` in plain, parameterized SQL on the `announcements` table. Every change sets `updated_at = now()`; dates are returned as ISO strings. No `Request` or `NextResponse`. Read-only, for the homepage: `getLatestAnnouncements(limit)` (newest first, `LIMIT $1`) and `countAnnouncements()` | Model |
 | `lib/openapi.ts` | Hand-written OpenAPI 3 description of the `/api/*` routes, and the `/users` and `/announcements` pages and their Server Actions | Other (documentation) |
@@ -710,7 +847,7 @@ curl -X POST http://localhost:3000/api/jobs -H "Content-Type: application/json" 
 
 1. **Route** — Next.js matches `/api/jobs` to `app/api/jobs/route.ts`, whose `POST` handler (wrapped in `withApiMiddleware`: logger, error handler) only calls `ApiJobPostingController.create(request)`.
 2. **Controller** — `create` reads the body (JSON or form-data) and passes it to the Model. It has no rules of its own.
-3. **Model** — `createJobPosting(body)` in `lib/models/jobPosting.ts` applies the rules in `validateJobPosting` (title required and trimmed…) and runs `INSERT INTO job_postings (title, company) VALUES ($1, $2) RETURNING …`. The `userId: 999` in the body is **ignored** — job postings have no owner.
+3. **Model** — `createJobPosting(body, ownerId)` in `lib/models/jobPosting.ts` applies the rules in `validateJobPosting` (title required and trimmed…) and runs `INSERT INTO job_postings (title, company, created_by) VALUES ($1, $2, $3) RETURNING …`. The `userId: 999` in the body is **ignored** — the owner is the logged-in user, passed in by the controller (since Week 10 the request needs a token: the auth middleware answers 401 before this).
 4. **View** — the controller turns the Model's result into a response: **201** with the posting, or **400** for invalid data.
 
 ### Request flow example: creating a user from the form on `/users`
@@ -740,24 +877,27 @@ The code works, but a few things will change as the project grows:
 
 ## 🧩 Middleware
 
-A **middleware** is written **once** and sits in the line **before the controller**: every API request goes through it on the way in, and the response comes back through it on the way out. The middlewares live in [`lib/middleware/`](lib/middleware/). **In short, every JSON API request goes: logger → error handler → 404 guard → controller → model.**
+A **middleware** is written **once** and sits in the line **before the controller**: every API request goes through it on the way in, and the response comes back through it on the way out. The middlewares live in [`lib/middleware/`](lib/middleware/). **In short, every JSON API request goes: logger → error handler → auth → 404 guard → (validation, planned) → controller → model.**
 
 ```
-request → withLogger → withErrorHandler → withExists(resource) → route handler (app/api/**/route.ts) → controller → model
-             │              │                   │  the row in the URL doesn't exist?
-             │              │                   └→ 404 { error: "not found", reason } — stop: the controller is NOT called
-             │              └ catches any error from the guard, the handler, the controller or a Model → 503 / 500
+request → withLogger → withErrorHandler → withAuth / requireRole → withExists(resource) → route handler (app/api/**/route.ts) → controller → model
+             │              │                    │                       │  the row in the URL doesn't exist?
+             │              │                    │                       └→ 404 { error: "not found", reason } — stop
+             │              │                    └ no valid card where a login is needed → 401 { error: "login required" } — stop
+             │              │                      a valid card, wrong role → 403 { error: "not allowed" } — stop
+             │              └ catches any error from auth, the guard, the handler, the controller or a Model → 503 / 500
              ↑ starts a timer, and prints one line on the way out with the FINAL status
 ```
 
 The final line **order** is:
 
-1. **`withLogger`** — outermost, so it times the whole request and logs the **final** status (also the error handler's 503 / 500 and the guard's 404).
+1. **`withLogger`** — outermost, so it times the whole request and logs the **final** status (also the error handler's 503 / 500, the auth step's 401 / 403 and the guard's 404).
 2. **`withErrorHandler`** — catches every error from everything after it.
-3. **`withExists(resource)`** — the 404 guard, only on routes with an `[id]`.
-4. the route handler and its **controller**, which calls the **model**.
+3. **`withAuth`** and **`requireRole`** — the auth middleware (Week 10, `lib/middleware/auth.ts`, see [🔐 Auth](#-auth)): who holds the card, and may they call this route? It comes **before** the 404 guard, so a guest gets 401, not 404.
+4. **`withExists(resource)`** — the 404 guard, only on routes with an `[id]`.
+5. the route handler and its **controller**, which calls the **model** (the "own" / "self" checks are in the controllers, with the same 403).
 
-The **pages** don't use this line: `proxy.ts` gives them a log line and the 308 redirects (see [Page logging](#page-logging) and [🔀 The 404 page and redirects](#-the-404-page-and-redirects)).
+The **pages** don't use this line: `proxy.ts` gives them a log line and the 308 redirects, and the same auth file gives them `requireLogin` / `allowOnly` / `requireAdmin` (a redirect to `/login`, or the 403 page) (see [Page logging](#page-logging) and [🔀 The 404 page and redirects](#-the-404-page-and-redirects)).
 
 ### The logger
 
@@ -949,6 +1089,144 @@ The section pages (`app/jobs/[id]/not-found.tsx`, `app/users/[id]/not-found.tsx`
 
 ---
 
+## 🔐 Auth
+
+Everyone can read the job postings and the announcements. To see people, apply to jobs or post them, you need an **account**: sign up, log in, and the app knows who you are. **Who may do what is decided once**, in [ddd.md](ddd.md#-users-roles-and-permissions), and **written once** in the code, in [`lib/auth/permissions.ts`](lib/auth/permissions.ts). The server checks every rule on every request; the pages only hide the buttons you can't use — hiding a button is not the rule.
+
+### Roles and who may do what
+
+There are three roles:
+
+- **guest** — not logged in. A guest is not stored in the database.
+- **graduate** — a logged-in user. Everyone who signs up is a graduate.
+- **admin** — a logged-in user who manages the site. The first admin comes from `npm run seed:admin` ([below](#-make-yourself-admin)); after that, admins change roles in `/admin`.
+
+| What | Guest | Graduate | Admin |
+|---|---|---|---|
+| See job postings and announcements | yes | yes | yes |
+| See people (`/users`, `GET /api/users…`) | no (→ `/login`) | yes | yes |
+| Sign up (`/register`, `POST /api/register`) | yes | no | yes |
+| Add a person (`/users/new`, `POST /api/users`) | no | no | yes |
+| Change a profile | no | **own** | yes |
+| Your own account (`/me`, `/api/me…`) | no | yes | yes |
+| Delete a user | no | no | yes — never yourself, never the last admin |
+| Change a role, use the admin panel (`/admin`) | no | no | yes — never your own admin role, never the last admin |
+| Post a job | no | **own** (you are the owner) | yes |
+| Edit / delete a job posting | no | **own** | yes (also postings with no owner) |
+| Set or change a posting's owner | no | no | yes |
+| Apply to a job | no | **self** (a `userId` in the body is ignored), never to your own posting | no |
+| See applications | no | **own** | all |
+| Withdraw an application | no | **own** | yes |
+| See a posting's applicants, accept / reject them | no | **for your own posting** | yes |
+| Post / edit / delete announcements | no | no | yes |
+
+**own** = only your own record. **self** = the applicant is always you.
+
+### 401 and 403
+
+- **401 = "I don't know who you are."** You need to log in. Example: `GET /api/users` without a token → `401 { "error": "login required" }`.
+- **403 = "I know who you are, and the answer is no."** You are logged in, but not allowed. Example: a graduate sends `DELETE /api/users/5` → `403 { "error": "not allowed" }`.
+
+In the browser, a guest who opens a protected page is sent to `/login?next=<that page>` (and comes back after logging in); a logged-in user who opens a page they may not use sees the **403 page**, "You don't have access to this page."
+
+### Register
+
+Open **`/register`** (the **Create account** link in the header) and fill in your name, email and a password twice (at least 8 characters, with a letter and a number); graduation year, department and city are optional. **A new account is always a graduate** — even if you send `"role": "admin"` with `POST /api/register`, it is ignored. One account per email (a second one gets "An account with this email already exists.", or `409` from the API).
+
+```bash
+curl -i -X POST http://localhost:3000/api/register -H "Content-Type: application/json" \
+  -d '{"name":"Elif Koç","email":"elif.koc@example.com","password":"secret-pass1","confirmPassword":"secret-pass1","role":"admin"}'
+# 201: a graduate — "role" was ignored
+```
+
+### Log in and log out in the browser
+
+- **`/login`**: your email and password. A wrong email or password always shows the same message: "The email or password is not correct."
+- After logging in, your login is kept in a **cookie** (`auth_token`) for **1 day**. It is **httpOnly** — JavaScript on the page can't read it — `SameSite=Lax`, and `Secure` in production. You go back to the page you came from (`?next=`, only if it is a page of this site), otherwise to the homepage.
+- **Log out** is the last item in your account menu (a form button, not a link): it deletes the cookie and shows "You are logged out." **once** — the message comes from a short-lived flash cookie, so the address stays clean and a refresh doesn't show it again.
+
+### Log in with Postman (and Swagger)
+
+The API doesn't use the cookie; it uses a **token** you send with each request.
+
+1. `POST http://localhost:3000/api/login` — Body → raw → JSON: `{ "email": "you@example.com", "password": "your-password1" }`. The answer is `{ "token": "eyJ…" }`. (A wrong email or password: `401 { "error": "invalid email or password" }`.)
+2. Copy the token into a Postman variable `token` (by hand, or in the **Scripts → Post-response** tab: `pm.environment.set("token", pm.response.json().token);`).
+3. In the next requests: **Authorization** → **Bearer Token** → `{{token}}` (this sends the header `Authorization: Bearer {{token}}`).
+4. `GET http://localhost:3000/api/me` → `{ "id": 3, "name": "Elif Koç", "role": "graduate" }`.
+
+**In Swagger** (`/api/swagger`): run `POST /api/login`, copy the `token`, click **Authorize** and paste it (without the word "Bearer"). Operations with a lock 🔒 need it, and each one says who may call it.
+
+```bash
+TOKEN=$(curl -s -X POST http://localhost:3000/api/login -H "Content-Type: application/json" \
+  -d '{"email":"you@example.com","password":"your-password1"}' | sed 's/.*"token":"\([^"]*\)".*/\1/')
+curl -s http://localhost:3000/api/me -H "Authorization: Bearer $TOKEN"       # 200 { id, name, role }
+curl -i http://localhost:3000/api/users                                      # 401 login required
+curl -i -X DELETE http://localhost:3000/api/users/1 -H "Authorization: Bearer $TOKEN"   # 403 for a graduate
+```
+
+### 🧰 Make yourself admin
+
+1. Add your email and a password to **`.env`**:
+
+   ```bash
+   ADMIN_EMAIL=you@example.com
+   ADMIN_PASSWORD=your-own-password1   # at least 8 characters, with a letter and a number
+   ```
+
+2. Run **`npm run seed:admin`** — or, with Docker, **`docker compose --profile seed run --rm seed-admin`**.
+   - If an account with that email exists, it **becomes admin** (and gets `ADMIN_PASSWORD` as its password, if you set it).
+   - If not, a **new admin account** is created (`ADMIN_NAME` is optional).
+   - It is safe to run twice ("…is already an admin. Nothing changed."), it **never prints the password**, it refuses the placeholders from `.env.example`, and it also works in production.
+3. **Log in** at `/login` with that email and password, and open **`/admin`** (the **Admin** link appears in the header, for admins only).
+
+### Environment variables
+
+Copy `.env.example` to `.env` and put **your own** values in it. **Never commit `.env`** (it is in `.gitignore`); `.env.example` only has placeholders.
+
+| Variable | What it is for |
+|---|---|
+| `JWT_SECRET` | The secret that signs the login tokens. A long random value — make one with **`openssl rand -base64 32`**. The app refuses an empty, short (under 32 characters) or placeholder secret: logging in then fails with a clear message in the server log. Docker passes it to the `app` service |
+| `SEED_USER_PASSWORD` | The password of every sample user that `npm run seed` creates (development only), so you can log in as them, e.g. `ayse.yilmaz1@ogr.iu.edu.tr`. Without it, the sample users have no password |
+| `ADMIN_EMAIL` | Who becomes admin with `npm run seed:admin` |
+| `ADMIN_PASSWORD` | That admin's password (needed when the account doesn't exist yet). `ADMIN_NAME` is optional |
+
+The database settings (`POSTGRES_*`, `DATABASE_URL`) are explained under [Database service](#database-service).
+
+### How passwords and tokens are stored
+
+- **Passwords:** only a **bcrypt hash with a salt** is stored (`users.password_hash`, cost 12) — never the password itself. **No API answer, page or log ever contains the hash.**
+- **The token** (a JWT, signed with HS256) holds **only the user id (`sub`) and the role**, plus when it was made and when it expires (`iat`, `exp` — 1 day). **Anyone can read a token's contents** (paste one into [jwt.io](https://jwt.io)) — it is only signed, not encrypted — so **nothing secret is in it**. The signature only stops it from being changed. The server reads your role from the **database** on every request, not from the token.
+
+### The middleware line
+
+Every API request goes through the same steps, in this order:
+
+**logger → error handler → auth → 404 guard → controller**
+
+The auth step comes **before** the 404 guard, so a guest gets 401, not 404 (it doesn't tell a guest whether a record exists). See [🧩 Middleware](#-middleware) for each step.
+
+### Menus by role
+
+The header and the footer show only the links you may open. Every menu item is written once, in [`lib/navigation.ts`](lib/navigation.ts), and asks the same permission function the server uses, so a link is never shown to someone the page would refuse.
+
+| You are | You see |
+|---|---|
+| **Guest** | Home, Jobs, Announcements, Log in, Create account |
+| **Graduate** | Home, Jobs, Announcements, Graduates & students — and in the account menu (your initials and name): My profile, My applications, Log out |
+| **Admin** | Home, Jobs, Announcements, Graduates & students, Applications (all) — and in the account menu: My profile, Admin, Log out |
+
+The account menu opens from your initials and name on the right (keyboard: Enter opens it, Escape closes it). The footer shows the full list, plus **About** and **API docs** for everyone. Below 1024px the menu folds into a **Menu** button. See [DESIGN.md](DESIGN.md#navigation-one-list-by-role).
+
+### Personal pages and the admin panel
+
+**`/me` — your personal pages** (logged in; always **your** data — no id in the address): your profile (edit your name, department, city, graduation year; change your password), your applications (status, Withdraw), and your job postings with their applicants, whom you can accept or reject.
+The same in the API with a token: `PATCH /api/me`, `PUT /api/me/password`, `GET /api/me/applications`, `GET /api/me/jobs`. Details in [ddd.md](ddd.md#personal-area-me-implemented).
+
+**`/admin` — the admin panel** (admins only): the counts and newest items, and pages to manage users (search, role, edit, delete), job postings (owner, edit, delete), applications (status, remove) and announcements.
+An admin can't remove their own admin role or delete themselves, and the last admin can never be removed. Details in [ddd.md](ddd.md#admin-panel-implemented).
+
+---
+
 ## 🎨 Design and theme
 
 **[BRAND.md](BRAND.md) is the source of truth for colors, fonts and voice** (the IU Alumni name and promise, colour roles, type, shape, voice and the logo); `app/globals.css` must match it, and every page pulls from it. **[DESIGN.md](DESIGN.md) decides how pages are built** — layout and spacing, the table, the empty state, forms and the shared components — taking one part each from three references ([docs/references/](docs/references/README.md)): shadcn/ui, Stripe and Linear.
@@ -994,27 +1272,40 @@ All colors, fonts, the corner radius and the shadow are **design tokens** in one
 
 ### Run from zero
 
+These steps take a stranger from nothing to a running app with a login and an admin account.
+
 ```bash
-# 1. Get the code
+# 1. Get the code and install the packages (needed for the npm scripts and npm run dev)
 git clone https://github.com/AymanTalal/alumni.git
 cd alumni
+npm install
 
-# 2. Settings (optional for Docker: docker-compose.yml has the same defaults; needed for npm run dev)
+# 2. Settings: copy the example, then put your own values in .env (never commit it)
 cp .env.example .env
+#    JWT_SECRET=          ← the output of: openssl rand -base64 32
+#    SEED_USER_PASSWORD=  ← a development password for the sample users (8+ characters, a letter and a number)
+#    ADMIN_EMAIL=         ← your email
+#    ADMIN_PASSWORD=      ← your password (8+ characters, a letter and a number)
 
-# 3. Start the database, run the migrations, start the app on http://localhost:3000
+# 3. Start the database, run the migrations (automatically) and start the app on http://localhost:3000
 docker compose up --build
 
-# 4. In a second terminal: fill the database with sample data (once)
+# 4. In a second terminal: sample data (once), then make yourself admin
 docker compose --profile seed run --rm seed
+docker compose --profile seed run --rm seed-admin
+
+# 5. Open http://localhost:3000/login, log in with ADMIN_EMAIL and ADMIN_PASSWORD, then open /admin
 ```
+
+`docker compose up` runs the migrations by itself (the `migrate` service); to run them again by hand: `docker compose run --rm migrate`.
 
 Without Docker for the app (Docker still runs the database), steps 3 and 4 become:
 
 ```bash
-docker compose up db migrate     # the database + the migrations (the app container is not started)
-npm install
-npm run seed                     # sample data (reads DATABASE_URL from .env)
+docker compose up -d db          # only the database
+npm run migrate                  # create the tables (reads DATABASE_URL from .env)
+npm run seed                     # sample data
+npm run seed:admin               # make ADMIN_EMAIL an admin
 npm run dev                      # http://localhost:3000
 ```
 
@@ -1055,6 +1346,12 @@ The `db` service runs the official `postgres:17-alpine` image. The [migrations](
 | `DATABASE_URL` (set for the app container) | `postgresql://alumni:alumni_dev_password@db:5432/alumni` |
 
 These are **local development values only**. They work without any setup; to change them, copy `.env.example` to `.env` and edit it (`.env` is ignored by git).
+
+| Variable | Used by | What it is |
+|---|---|---|
+| `JWT_SECRET` | the app (`npm run dev` reads `.env`; Docker passes it to the `app` service) | Signs the login tokens (HS256). A long random value, at least 32 characters — make one with `openssl rand -base64 32`. `.env.example` has a **placeholder** the app refuses; without a real value, logging in fails with a clear error. Never commit it |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` (`ADMIN_NAME` optional) | `npm run seed:admin` (and the Docker `seed-admin` service) | Who becomes admin, and their password. **Placeholders** in `.env.example` (the command refuses them); put your own values in `.env`. The password is never printed, and only its bcrypt hash is stored |
+| `SEED_USER_PASSWORD` | the seed (`npm run seed`, and the Docker `seed` service, which reads it from `.env`) | The development password of every seeded user; only its bcrypt hash is stored. `.env.example` holds a **placeholder** — put your own development value in `.env`, never a real password |
 
 Open a SQL prompt (`psql`) inside the running database:
 
@@ -1099,6 +1396,7 @@ Next.js reads `.env` automatically. The development server reloads when you edit
 | `npm run migrate` / `npm run migrate:down` | Applies pending [migrations](#-migrations) / rolls back the latest one |
 | `npm run seed` / `npm run seed:fresh` | Inserts sample data if the tables are empty / deletes all users, announcements and job postings (and so all applications), then inserts it ([🌱 Factories and Seeding](#-factories-and-seeding)) |
 | `docker compose --profile seed run --rm seed` | Seeds from Docker (add `npm run seed:fresh` at the end to reset) |
+| `npm run seed:admin` / `docker compose --profile seed run --rm seed-admin` | Makes `ADMIN_EMAIL` from `.env` an admin (or creates that admin) — [🧰 Make yourself admin](#-make-yourself-admin) |
 | `docker compose exec db psql -U alumni -d alumni` | Opens a SQL prompt in the database |
 | `docker compose logs -f app` | Follows the app's terminal: one line per request, and the full error for a 500 / 503 ([🧩 Middleware](#-middleware)) |
 | `tail -f logs/error.log` | Follows the server errors (500 / 503) written to the error log file |
@@ -1170,8 +1468,14 @@ migrations/
 ├── 004_drop_job_postings_user_id.up.sql     # removes job_postings.user_id (no owner any more)
 ├── 004_drop_job_postings_user_id.down.sql
 ├── 005_create_applications.up.sql     # applications: users ↔ job_postings (many-to-many)
-└── 005_create_applications.down.sql
+├── 005_create_applications.down.sql
+├── 007_add_user_roles_and_passwords.up.sql    # users: role, password_hash, graduation_year, unique email
+├── 007_add_user_roles_and_passwords.down.sql
+├── 008_add_job_postings_created_by.up.sql     # job_postings.created_by: the owner (ON DELETE SET NULL)
+└── 008_add_job_postings_created_by.down.sql
 ```
+
+There is no `006` yet: that number is **reserved** for the planned job posting details ([ddd.md](ddd.md#planned-columns-migration-006)). The gap is safe — the runner records migrations by name and applies every file that hasn't run yet, so a later `006` is still applied.
 
 | Migration | What it creates |
 |---|---|
@@ -1180,6 +1484,8 @@ migrations/
 | `003_create_job_postings` | The `job_postings` table, with an owner column `user_id` → `users.id` (`ON DELETE CASCADE`) and an index on it. Its Model is `lib/models/jobPosting.ts`, used by the job postings API and the `/jobs` pages |
 | `004_drop_job_postings_user_id` | **Removes** the owner column `job_postings.user_id` (its foreign key and index too): users and job postings will be linked **only** through an `applications` join table (many-to-many, see [ddd.md](ddd.md)). ⚠️ **It permanently deletes who created each existing posting**; its `down` file adds the column back only as nullable and empty. The job-posting code was updated to match (see [ddd.md](ddd.md#what-broke-and-what-is-fixed)) |
 | `005_create_applications` | The `applications` join table that links users and job postings (**many-to-many**): `user_id` → `users.id` and `job_posting_id` → `job_postings.id`, both `ON DELETE CASCADE` (deleting a user or a posting deletes its applications); `status` (`pending` by default, or `accepted` / `rejected`); `UNIQUE (user_id, job_posting_id)` so a user can apply to a posting only once; an index on each foreign key. Its Model is `lib/models/application.ts`, used by the applications API (see [ddd.md](ddd.md#-applications--implemented-migration-005)) |
+| `007_add_user_roles_and_passwords` | On `users`: **`role`** (`NOT NULL`, default `'graduate'`, `CHECK` `graduate` / `admin` — every existing user becomes a graduate), **`password_hash`** (nullable: existing users have no password yet; a bcrypt hash, never returned) and **`graduation_year`** (nullable, `CHECK` 1950 to next year); a **unique index on `lower(email)`** (empty emails don't count) — it **stops with the list of ids** if two users already share an email; and it removes `role` / `password` / `password_hash` keys from `extra`. Its `down` file drops the index and the three columns. Used by sign-up (see [ddd.md](ddd.md#new-columns-migration-007-implemented)) |
+| `008_add_job_postings_created_by` | **An owner for job postings again** (Week 10, decided by the professor): `job_postings.created_by` → `users.id`, **nullable**, `ON DELETE SET NULL` (deleting a user keeps their postings and the applications to them), with the index `job_postings_created_by_idx`. Existing postings get `NULL` ("No owner": only an admin may edit them). It reverses part of migration 004's design **with a new migration** (003 and 004 aren't edited). Its `down` file drops the index and the column. Used by the JobPosting Model and controllers (see [ddd.md](ddd.md#owner-column-migration-008-implemented)) |
 
 The runner (`scripts/migrate.mjs`) records every applied migration by name (e.g. `001_create_users`) in a `schema_migrations` table, and runs each one inside a transaction, so a migration is applied completely or not at all. Running it again only applies what's new; if nothing is new it says **"No pending migrations."**
 
@@ -1234,7 +1540,9 @@ scripts/
     └── jobPostingFactory.mjs      # makeJobPosting(overrides?), makeJobPostings(count, overrides?)
 ```
 
-The factories only build plain objects — they never touch the database. Their values come from small built-in lists (Turkish names, departments, email domains, alumni-related titles, job titles and company names), picked in order with a counter instead of randomly, so **every seed produces exactly the same data**. Emails contain the user's number, so they are unique. Job postings follow the JobPosting Model's rules (a non-blank `title` and `company`, each at most 200 characters) and have **no owner** (no `userId`).
+**Seed users' password:** every seeded user is a `graduate` and gets the bcrypt hash of **`SEED_USER_PASSWORD`** — a development password you put in `.env` (`.env.example` only has a placeholder; never use a real password). The plain password is never stored or printed. Without it, the users are seeded with no password. Two out of three seeded users get a `graduation_year`. No admin is seeded.
+
+The factories only build plain objects — they never touch the database. Their values come from small built-in lists (Turkish names, departments, email domains, alumni-related titles, job titles and company names), picked in order with a counter instead of randomly, so **every seed produces exactly the same data**. Emails contain the user's number, so they are unique. Job postings follow the JobPosting Model's rules (a non-blank `title` and `company`, each at most 200 characters) and, when seeded together with the users, each gets a seeded user as its **owner** (`created_by`).
 
 **Seed the database** — inserts 10 users, 8 announcements and 10 job postings (applications are not seeded):
 
@@ -1266,11 +1574,13 @@ After seeding, the sample users and announcements show up everywhere: on [`/user
 
 The [Data Design Documentation (ddd.md)](ddd.md) describes the data the app stores — the User and Announcement fields, their validation rules, ids and timestamps — the PostgreSQL tables the app now uses (created by the [migrations](#-migrations)), an ER diagram and the design decisions. It also contains the design of the **`job_postings`** table (created by migration `003_create_job_postings`, with a Model, a JSON API and the `/jobs` pages) and of **`applications`** (managed on each posting's page, and listed on each user's page). Following the professor's design, users and job postings are linked **only** through the `applications` join table (**many-to-many** — one user applies to many postings, one posting has many applicants): the owner column `job_postings.user_id` was **removed** by migration `004_drop_job_postings_user_id` and the job-posting code was updated (✅ implemented). The `applications` table is created by migration `005_create_applications`, with its Model and rules in `lib/models/application.ts` (✅). Its JSON API is implemented too (`/api/jobs/{id}/applications`, `/api/users/{id}/applications`, `/api/applications`). **Still planned:** `GET /api/users/{id}?include=jobs` to include a user's jobs (the postings linked through `applications`), and the **Week 7 job posting rules** — new columns (`city`, `description`, `employment_type`, `status`, `deadline`) in a migration `006`, stricter rules, a 400 that lists every broken field and no applications to a closed posting ([Job posting rules (planned)](ddd.md#job-posting-rules-planned)). See [ddd.md](ddd.md#-changes-needed-in-the-code).
 
+**Week 10 — users and roles:** who may do what (guest, graduate, admin), login with a JWT, the auth middleware and job posting owners are designed in [ddd.md](ddd.md#-users-roles-and-permissions). ✅ **Implemented so far:** migration `007_add_user_roles_and_passwords` (`role`, `password_hash`, `graduation_year`, one account per email), sign-up, and login / logout with a JWT ([🔐 Auth](#-auth)). The auth middleware, the role checks and job posting owners are still planned.
+
 ---
 
 ## 📘 API Documentation
 
-Interactive **Swagger / OpenAPI** documentation for every API route is served at [`/api/swagger`](http://localhost:3000/api/swagger), with the user endpoints grouped under **API Users**, the announcement endpoints under **API Announcements**, the job posting endpoints under **API Job Postings**, and the application endpoints under **API Applications**. From there you can browse each endpoint's request body and example responses, and send real requests to the running server with **Try it out**.
+Interactive **Swagger / OpenAPI** documentation for every API route is served at [`/api/swagger`](http://localhost:3000/api/swagger), with the user endpoints grouped under **API Users**, sign-up under **API Register**, login and `/api/me` under **API Auth** (the **Authorize** button takes the token), the announcement endpoints under **API Announcements**, the job posting endpoints under **API Job Postings**, and the application endpoints under **API Applications**. From there you can browse each endpoint's request body and example responses, and send real requests to the running server with **Try it out**.
 
 | Method | Route | Description |
 |---|---|---|
@@ -1281,18 +1591,26 @@ Interactive **Swagger / OpenAPI** documentation for every API route is served at
 | `PUT` | `/api/users/{id}` | Replace a user (form-data) |
 | `PATCH` | `/api/users/{id}` | Update some fields of a user (form-data) |
 | `DELETE` | `/api/users/{id}` | Delete a user |
+| `POST` | `/api/login` | Log in (public) — JSON `{ email, password }`: **200** `{ "token": "…" }` (a JWT, 1 day), **401** `{ "error": "invalid email or password" }` for every failed login, **400** for a missing field or a body that isn't JSON |
+| `GET` | `/api/me` | The logged-in user `{ id, name, role }` (role from the database) — needs `Authorization: Bearer <token>`; **401** `{ "error": "login required" }` otherwise |
+| `PATCH` | `/api/me` | 🔒 Change **your** profile: `name`, `department`, `city`, `graduationYear` (only the fields sent; `email`, `role`, `id` ignored) — 200 / 400 `validation failed` |
+| `PUT` | `/api/me/password` | 🔒 Change **your** password: `currentPassword`, `newPassword`, `confirmPassword` — **204** / 400 (wrong current password, or the sign-up rules) |
+| `GET` | `/api/me/applications` | 🔒 **Your** applications, each with its job posting |
+| `GET` | `/api/me/jobs` | 🔒 The job postings **you** own, each with `applicationCount` and `applicants` |
+| `POST` | `/api/register` | Sign up (public) — JSON or form-data: `name`, `email`, `password`, `confirmPassword` required; `graduationYear`, `department`, `city` optional. **201** + the user (never the password hash; any `role` in the body is ignored — always a graduate), **400** `{ "error": "validation failed", "fields": { … } }`, **409** `"An account with this email already exists."` |
 | `GET` | `/api/announcements` | List all announcements, newest first |
 | `POST` | `/api/announcements` | Create an announcement (form-data: `title`, `content` required; `author` optional) |
 | `GET` | `/api/announcements/{id}` | Get one announcement |
 | `PUT` | `/api/announcements/{id}` | Replace an announcement (form-data) |
 | `PATCH` | `/api/announcements/{id}` | Update some fields of an announcement (form-data) |
 | `DELETE` | `/api/announcements/{id}` | Delete an announcement |
-| `POST` | `/api/jobs` | Create a job posting — JSON or form-data: `title` required, `company` optional (201); job postings have no owner |
+| `POST` | `/api/jobs` | 🔒 Create a job posting — JSON or form-data: `title` required, `company` optional (201); the owner is the logged-in user |
+| `POST` | `/api/users/{id}/jobs` | 🔒 Create a job posting owned by user `{id}` — only for yourself, or an admin for anyone (403 otherwise) |
 | `GET` | `/api/jobs` | List all job postings, newest first |
 | `GET` | `/api/jobs/{id}` | Get one job posting (404 "No job posting with id …") |
 | `PATCH` | `/api/jobs/{id}` | Update `title` and/or `company` (JSON or form-data) |
 | `DELETE` | `/api/jobs/{id}` | Delete a job posting (**204**, no body) |
-| `POST` | `/api/jobs/{id}/applications` | Apply to job posting `{id}` — JSON or form-data: `userId` required, `status` optional (`pending` default); the posting comes only from the URL (201; 404 user / posting; **409** already applied) |
+| `POST` | `/api/jobs/{id}/applications` | 🔒 Apply to job posting `{id}` — **graduates only, for themselves**: no body needed; a `userId` or `status` in the body is ignored (201 `pending`; 403 for an admin; 404 posting; **409** already applied) |
 | `GET` | `/api/jobs/{id}/applications` | List posting `{id}`'s applications, newest first (`[]` if none; 404 "No job posting with id …") |
 | `GET` | `/api/users/{id}/applications` | List user `{id}`'s applications, newest first (`[]` if none; 404 "No user with id …") |
 | `GET` | `/api/applications` | List all applications, newest first |
@@ -1313,6 +1631,17 @@ The same users can also be browsed as HTML pages, documented in Swagger under **
 | `POST` | `/users/{id}/edit` | Sent by the edit form (Server Action) — browser only |
 
 The `POST` rows are browser form submissions handled by Server Actions, not REST endpoints — from Postman or scripts, use the `/api/users` routes above.
+
+The sign-up pages are under **Register (pages)**, the login page under **Auth (pages)**:
+
+| Method | Route | Description |
+|---|---|---|
+| `GET` | `/register` | The public "Create an account" form |
+| `POST` | `/register` | Sent by that form (Server Action); redirects to `/register/done` — browser only |
+| `GET` | `/register/done` | "Your account is ready. You can log in now." with a **Log in** button |
+| `GET` | `/login` | The public login form (`?next=/path` says where to go afterwards) |
+| `POST` | `/login` | Sent by that form (Server Action): sets the login cookie and redirects to the safe `next` path or `/` — browser only |
+| `POST` | *(any page)* | The account menu's **Log out** button (Server Action `logoutAction`): deletes the cookie, redirects to `/` with the one-time message "You are logged out." — browser only |
 
 Announcements can also be managed as HTML pages, documented in Swagger under **Announcements (pages)**:
 

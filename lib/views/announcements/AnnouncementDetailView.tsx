@@ -20,9 +20,10 @@ type Props = {
     state: DeleteAnnouncementState,
     formData: FormData,
   ) => Promise<DeleteAnnouncementState>;
+  canEdit: boolean; // an admin
 };
 
-export default function AnnouncementDetailView({ announcement, deleteAction }: Props) {
+export default function AnnouncementDetailView({ announcement, deleteAction, canEdit }: Props) {
   const posted = formatShortDate(announcement.createdAt);
   const updated = formatShortDate(announcement.updatedAt);
 
@@ -39,12 +40,15 @@ export default function AnnouncementDetailView({ announcement, deleteAction }: P
         </>
       }
       actions={
-        <>
-          <ButtonLink href={`/announcements/${announcement.id}/edit`} variant="secondary">
-            Edit
-          </ButtonLink>
-          <DeleteAnnouncementButton announcementId={announcement.id} title={announcement.title} action={deleteAction} size="md" />
-        </>
+        canEdit ? (
+          <>
+            {/* Only the buttons this viewer may use (lib/auth/permissions.ts); the server checks again */}
+            <ButtonLink href={`/announcements/${announcement.id}/edit`} variant="secondary">
+              Edit
+            </ButtonLink>
+            <DeleteAnnouncementButton announcementId={announcement.id} title={announcement.title} action={deleteAction} size="md" />
+          </>
+        ) : undefined
       }
     >
       <div className="mt-6 border-t border-border pt-6">

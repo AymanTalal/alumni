@@ -23,7 +23,7 @@ All values are from BRAND.md's shape section: Tailwind's 4 px spacing scale, `--
 | Part | Rule | Built with |
 |---|---|---|
 | **Page width** | Content centred, at most `max-w-5xl` (1024 px) for list pages and the profile / job posting pages; `max-w-2xl` (672 px) for forms, the announcement page and the 404 / 500 pages. Side margin `px-4` (16 px), `sm:px-6` | `PageContainer` (`width="wide"` / `"narrow"`, `pageWidthClasses`) |
-| **Header** | One bar on every page: the 4 px accent line on top, then the logo (40 × 40) and "IU Alumni" on the left, the main navigation on the right; same `max-w-5xl` width as the page; `py-3`. The navigation wraps under the name on a phone | `SiteHeader`, `NavLinks` |
+| **Header** | One bar on every page: the 4 px accent line on top, then the logo (40 × 40) and "IU Alumni" on the left, the main links on **one row** next to it, and on the right the account part — for a logged-in user **one account menu** opened from their initials and name (a native `<details>` with a real button: Enter / Space open it, Escape closes it and returns the focus, a click outside or a new page closes it; Log out is its last item, under a hairline), for a guest Log in and Create account; same `max-w-5xl` width as the page; `py-3`; it paints above the page's raised cards (`relative z-30`). Below `lg` (1024 px) everything folds into a **Menu** button. The items come from [the navigation list](#navigation-one-list-by-role) | `SiteHeader`, `NavLinks`, `AccountMenu` |
 | **Page header band** | At the top of every page except the homepage: the compact green band ([§9](#9-richer-layer-v2)) with an optional "← back" link, the title (`<h1>`, the page-title size from BRAND.md), one short line, the count as a chip and **at most one primary button** on the right | `PageBand` |
 | **Section spacing** | One rhythm: the content below a band starts `py-10` (`sm:py-12`), and panels are `gap-8` (32 px) apart, like the homepage's sections | `PageContainer`, `Panel` |
 | **Element rhythm** | `gap-2` (8 px) between small controls (row actions, badges), `gap-3`–`gap-4` (12–16 px) between cards and form fields, `gap-5` (20 px) between the parts of a form | Tailwind gap classes |
@@ -32,6 +32,30 @@ All values are from BRAND.md's shape section: Tailwind's 4 px spacing scale, `--
 | **Cards** | White surface, 1 px `--color-border` hairline, `--radius-card`, `--shadow-card` (a light soft shadow), padding `p-5` (20 px), `sm:p-6`. Cards carry **real data only** ([§9](#9-richer-layer-v2)); a whole-card link lifts on hover | `Card` / `cardClasses`, `LinkCard` |
 
 ---
+
+### Navigation: one list, by role
+
+**Every menu item is written once, in [`lib/navigation.ts`](lib/navigation.ts)** — label, link, where it shows (header, footer) and who sees it. The header's main links, the header's account part and the footer are all built from that list (`menuFor(viewer, "header" | "footer")` in `app/layout.tsx`); no menu item is written in a view.
+
+**The rule:** a menu item is never shown to a role the server would refuse. Each item's "who sees it" is a function from [`lib/auth/permissions.ts`](lib/auth/permissions.ts) — the same one the page uses before it opens (`canSeeUsers`, `canSeeApplications`, `canUseAdmin`, `canSignUp`) — so the menu and the server can't disagree. The menu only **hides** links; every page still checks for itself.
+
+| Item | Guest | Graduate | Admin | Link |
+|---|---|---|---|---|
+| Home | yes | yes | yes | `/` |
+| Jobs | yes | yes | yes | `/jobs` |
+| Announcements | yes | yes | yes | `/announcements` |
+| Graduates & students | – | yes | yes | `/users` |
+| My applications (their own) | – | yes | – | `/me/applications` |
+| Applications (all) | – | – | yes | `/applications` |
+| Admin | – | – | yes | `/admin` |
+| My profile (with your initials) | – | yes | yes | `/me` |
+| Log in | yes | – | – | `/login` |
+| Create account (a secondary button) | yes | – | – | `/register` |
+| Log out (a form button — a POST, never a link) | – | yes | yes | — |
+| About (footer only) | yes | yes | yes | `/about` |
+| API docs (footer only) | yes | yes | yes | `/api/swagger` |
+
+In the header, the **main** items sit on the bar and the **account** items (My profile, My applications, Admin, Log out) in the account menu; the footer shows them all, plus About and API docs (footer only). **Sub-navigation** (the tabs under a page band) is written in the same file — `ME_TABS` (My profile, My applications, My job postings) and `ADMIN_TABS` — and drawn by the shared **`SubNav`**. **Look:** links `text-sm font-medium`, `--color-muted`, hover `--color-subtle`; the **current page** gets `--color-primary-soft` with `--color-primary-hover` text and `aria-current="page"` — the best-matching item, so your own profile highlights "My profile", not "Graduates & students". Never a primary button in the menu (the page keeps its one). Keyboard focus shows the shared ring (white on the green footer). Colors only through the tokens.
 
 ## 3. The table (ref-2)
 
@@ -75,9 +99,9 @@ When a list has nothing in it, the page stays calm and offers exactly one way fo
 | **Label** | Above its control, `text-sm font-medium`, `--color-ink`; the label wraps the control so clicking it focuses the input. A required field shows a `--color-danger` asterisk |
 | **Input** | Full width, white (`--color-surface`), 1 px `--color-border-strong`, `--radius-control`, `px-3 py-2`; on focus a `--color-primary` border and ring. A hint under it in `text-xs`, `--color-muted` |
 | **Error next to its field** | Each broken field shows its own message **directly under that field** in `text-sm`, `--color-danger` (e.g. "The title can't be empty."). A short summary at the top only when several fields are wrong |
-| **Input kept** | After an error, every field keeps what was typed |
+| **Input kept** | After an error, every field keeps what was typed — **except password fields**, which always come back empty (a password is never sent back to the browser; `/register`) |
 | **One primary button** | One primary submit button at the end ("Save", "Add job posting"), disabled with a "Saving…" label while it runs. Cancel is a secondary button or a text link next to it |
-| **Success** | A short `FormMessage` (`--color-primary-soft`), or a redirect to the new record's page |
+| **Success** | A short `FormMessage` (`--color-primary-soft`), or a redirect to the new record's page. A message that must survive a redirect ("You are logged out.") is a **one-time flash**: a short-lived cookie (`lib/flash.ts`), shown once under the header by `FlashMessage` (`--color-primary-soft`, `role="status"`, a close × button) and cleared at once, so the URL stays clean and a refresh doesn't repeat it — never a query string |
 
 ---
 
@@ -88,13 +112,13 @@ Six building blocks, plus the Richer layer's pieces ([§9](#9-richer-layer-v2)).
 | Component | In `lib/views/ui/` | Status |
 |---|---|---|
 | **Button** | `Button`, `ButtonLink`, `buttonClasses` in `Button.tsx` (primary, secondary, danger; md and sm) | ✅ Exists |
-| **Table** | `Table`, `TableHead`, `Th`, `TableBody`, `Tr`, `Td` in `Table.tsx` | ✅ Exists: white header with quiet labels, hairlines, centred rows; `numeric` (right-aligned, tabular figures) and `align="right"` on `Th` / `Td` |
-| **Form field** | `Field`, `Input`, `Textarea`, `Select`, `FormMessage` in `Field.tsx` | ✅ Exists: `Field`'s `error` shows under its control and marks it `aria-invalid` (red border, linked to the message); forms start using it with the validation middleware |
+| **Table** | `Table`, `TableHead`, `Th`, `TableBody`, `Tr`, `Td`, `RowActions` in `Table.tsx` | ✅ Exists: `RowActions` puts a row's controls on one line, right-aligned and vertically centred — a compact `Select`, the small buttons (all `h-8`) and Remove / Delete line up; white header with quiet labels, hairlines, centred rows; `numeric` (right-aligned, tabular figures) and `align="right"` on `Th` / `Td` |
+| **Form field** | `Field`, `Input`, `Textarea`, `Select`, `FormMessage` in `Field.tsx` | ✅ Exists: every `Select` has the same chevron (an icon in `--color-muted`, not the browser's arrow) and room for it (`pr-9`); `compact` gives the table-row size (`h-8`, the height of a small button); `Field`'s `error` shows under its control and marks it `aria-invalid` (red border, linked to the message); the sign-up form on `/register` uses it for every field; the other forms start using it with the validation middleware |
 | **Card** | `Card`, `cardClasses` in `Card.tsx` | ✅ Exists |
 | **Badge** | `Badge`, `StatusBadge` in `Badge.tsx` | ✅ Exists |
 | **Empty state** | `EmptyState` in `EmptyState.tsx` | ✅ Exists: the illustration, `title`, a next-step sentence, and `action` — **one** primary button (a link, or a button with `onClick` in a Client Component), plus an optional `secondary` link (the 500 page's "Go to the home page") |
 
-Also used by every page: `PageContainer` (with `band` / `overlap`, and `pageWidthClasses` for full-width bands), `TextLink`, `SiteHeader`, `NavLinks`, `NotFoundView`, `ServerErrorView`.
+Also used by every page: `PageContainer` (with `band` / `overlap`, and `pageWidthClasses` for full-width bands), `TextLink`, `SiteHeader`, `NavLinks`, `SubNav` (the tabs of `/me` and `/admin`: a white card over the band's edge, the current tab in `--color-primary-soft`), `NotFoundView`, `ServerErrorView`.
 
 **Richer layer pieces** ([§9](#9-richer-layer-v2)):
 
@@ -176,7 +200,7 @@ The first version was correct but too plain — only text on the screen. The Ric
 | **Detail pages** | A header card over the band: on the left the media (a large initials avatar, a company initial, or a date block), the title (`<h1>`), a subtitle and chips with the real facts; on the right Edit (secondary) and Delete (danger, with the same confirmation) — no primary button. Related records follow in a Panel (a person's applications, a posting's applicants with the "Add application" form, which is that page's one primary button) | `DetailHeader`, `DateBlock`, `Avatar`, `Panel` |
 | **Forms** | Narrow: the band (back link, title, one line), then one Panel over it with the fields in the shared form look (§5), the one primary button and a secondary Cancel back | `PageBand`, `Panel`, `Field` |
 | **Status counts** | A management page may show its counts by status as a small stats strip over the band (`/applications`: pending, accepted, rejected — counted from the list already loaded) | `StatsStrip` (`bare`, `columns`) |
-| **Error pages** | The 404 and 500 pages use the same band (title) and a card over it with the empty-state illustration, the reason in our voice and one action: home (404), or Try again plus a link home (500) | `NotFoundView`, `ServerErrorView` |
+| **Error pages** | The 404, 403 and 500 pages use the same band (title) and a card over it with the empty-state illustration, the reason in our voice and one action: home (404; 403 — "You don't have access to this page."), or Try again plus a link home (500) | `NotFoundView`, `ForbiddenView`, `ServerErrorView` |
 | **Browsing pages: card grids** | People, job postings and announcements are shown as cards in a grid (1 column on a phone, 2–3 on wider screens), each card one link: **people cards** — initials avatar, name, department chip, city; **job cards** — company-initial avatar, title, company, city / type badges (once those fields exist; until migration 006 only real fields: posted date), applications count; **announcement cards** — a date block (day, month), title, a two-line preview. A whole card is one link, so it holds no buttons: **Edit and Delete live on the detail page** (`/users/{id}`, `/jobs/{id}`, `/announcements/{id}`) | `PersonCard`, `JobCard`, `AnnouncementCard`, `LinkCard`, `Avatar`, `Chip` |
 | **Management lists keep the table** | Lists where rows are compared and changed keep the shared table (§3): `/applications` and the applicants on a job posting's page | `Table` |
 | **Life** | A clickable card lifts 2 px on hover (and keyboard focus), its border turns the action green, its shadow deepens and a thin **yellow strip** appears along its top edge, in **150 ms**; with `prefers-reduced-motion` it doesn't move (only the colour and shadow change). Cards have a light soft shadow (`--shadow-card`; hover `--shadow-card-hover`, BRAND.md Shape) | `LinkCard` |

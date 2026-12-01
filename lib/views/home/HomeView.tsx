@@ -25,24 +25,23 @@ import PersonCard from "../users/PersonCard";
 //   5. on the light action-tint band, two columns (5 : 6, so both header rows fit on one line):
 //      "People by department" (bars) and "Latest announcements" (2 cards)
 // Empty lists show the shared EmptyState with a text link only, so the page keeps one primary button.
+// `access` says what this viewer may see and do (lib/auth/permissions.ts): a guest sees no people
+// (no "Recently joined", no "Meet our community", no department chart — the counts stay), and the
+// hero's primary button becomes "Create an account". Links to pages the viewer may not use are hidden.
 // (The users table has no graduate / student field, so both sections show all users.)
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
-// The "Recently joined" stack in the hero: small white cards, slightly overlapping and offset
+// The "Recently joined" stack in the hero: small white cards in a clean vertical stack — the same
+// width, the same left edge, a small gap between them
 function RecentlyJoined({ users }: { users: User[] }) {
   if (users.length === 0) return null;
-  const offsets = ["lg:ml-0", "lg:ml-10", "lg:ml-20", "lg:ml-28"];
   return (
-    <div className="lg:pl-6">
+    <div className="w-full max-w-sm lg:ml-auto">
       <p className="mb-3 text-sm font-medium text-on-primary/85">Recently joined</p>
-      <ul className="flex flex-col">
-        {users.map((user, index) => (
-          <li
-            key={user.id}
-            className={`${index > 0 ? "-mt-2" : ""} ${offsets[index] ?? ""} relative max-w-sm`}
-            style={{ zIndex: users.length - index }}
-          >
+      <ul className="flex flex-col gap-2">
+        {users.map((user) => (
+          <li key={user.id} className="w-full">
             {/* The shared link card (hover lift, green border, yellow top strip), a bit smaller */}
             <LinkCard href={`/users/${user.id}`} className="flex items-center gap-3 p-3! text-ink shadow-card-hover">
               <Avatar name={user.name} size="md" />
@@ -65,7 +64,10 @@ export default function HomeView({
   departments,
   latestJobPostings,
   latestAnnouncements,
-}: HomeOverview) {
+  access,
+}: HomeOverview & {
+  access: { loggedIn: boolean; seePeople: boolean; addPeople: boolean; postAnnouncements: boolean };
+}) {
   // "People", not "Alumni" / "Current students": the users table has no field that tells them apart
   const stats = [
     { label: "People", value: counts.people, icon: <UsersIcon size={18} /> },
@@ -85,22 +87,29 @@ export default function HomeView({
         overlap
         actions={
           <>
-            <ButtonLink href="/users" variant="onAction">
-              Find a graduate
-            </ButtonLink>
+            {access.seePeople ? (
+              <ButtonLink href="/users" variant="onAction">
+                Find a graduate
+              </ButtonLink>
+            ) : (
+              <ButtonLink href="/register" variant="onAction">
+                Create an account
+              </ButtonLink>
+            )}
             <ButtonLink href="/jobs" variant="onActionSecondary">
               Browse job postings
             </ButtonLink>
           </>
         }
-        aside={<RecentlyJoined users={recentlyJoined} />}
+        aside={access.seePeople ? <RecentlyJoined users={recentlyJoined} /> : undefined}
       />
 
       {/* 2. The stats strip, over the band's bottom edge */}
       <StatsStrip items={stats} />
 
       <div className={`${pageWidthClasses()} flex flex-col gap-8 py-10 sm:py-12`}>
-        {/* 3. Meet our community */}
+        {/* 3. Meet our community — logged-in members only (a guest sees no names) */}
+        {access.seePeople && (
         <Panel
           title="Meet our community"
           icon={<UsersIcon />}
@@ -109,7 +118,7 @@ export default function HomeView({
         >
           {people.length === 0 ? (
             <EmptyState title="No more graduates to show yet.">
-              <TextLink href="/users/new">Add a graduate to grow the directory.</TextLink>
+              {access.addPeople && <TextLink href="/users/new">Add a graduate to grow the directory.</TextLink>}
             </EmptyState>
           ) : (
             <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -121,6 +130,7 @@ export default function HomeView({
             </ul>
           )}
         </Panel>
+        )}
 
         {/* 4. Latest job postings */}
         <Panel
@@ -132,7 +142,9 @@ export default function HomeView({
         >
           {latestJobPostings.length === 0 ? (
             <EmptyState title="No job postings yet.">
-              <TextLink href="/jobs/new">Be the first to post one.</TextLink>
+              <TextLink href={access.loggedIn ? "/jobs/new" : "/login?next=/jobs/new"}>
+                {access.loggedIn ? "Be the first to post one." : "Log in to post the first one."}
+              </TextLink>
             </EmptyState>
           ) : (
             <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -149,7 +161,11 @@ export default function HomeView({
 
       {/* 5. On the light action-tint band: departments and announcements, side by side */}
       <div className="border-y border-border bg-action-tint">
-        <div className={`${pageWidthClasses()} grid grid-cols-1 gap-8 py-10 sm:py-12 lg:grid-cols-[5fr_6fr]`}>
+        <div
+          className={`${pageWidthClasses()} grid grid-cols-1 gap-8 py-10 sm:py-12 ${access.seePeople ? "lg:grid-cols-[5fr_6fr]" : ""}`}
+        >
+          {/* The department chart counts people: logged-in members only */}
+          {access.seePeople && (
           <Panel
             title="People by department"
             compact
@@ -163,7 +179,7 @@ export default function HomeView({
           >
             {departments.length === 0 ? (
               <EmptyState title="No departments yet.">
-                <TextLink href="/users/new">Add a graduate with their department.</TextLink>
+                {access.addPeople && <TextLink href="/users/new">Add a graduate with their department.</TextLink>}
               </EmptyState>
             ) : (
               <BarList
@@ -172,6 +188,7 @@ export default function HomeView({
               />
             )}
           </Panel>
+          )}
 
           <Panel
             title="Latest announcements"
@@ -182,7 +199,9 @@ export default function HomeView({
           >
             {latestAnnouncements.length === 0 ? (
               <EmptyState title="No announcements yet.">
-                <TextLink href="/announcements/new">Share the first news with our graduates.</TextLink>
+                {access.postAnnouncements && (
+                  <TextLink href="/announcements/new">Share the first news with our graduates.</TextLink>
+                )}
               </EmptyState>
             ) : (
               <ul className="flex flex-col gap-4">

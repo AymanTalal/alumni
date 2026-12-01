@@ -4,10 +4,13 @@
 // It never stores data itself and has no rules of its own: the rules live in the JobPosting Model
 // (validateJobPosting), and this controller only turns the Model's results into messages.
 
+import { canEditJobPosting, canPostJob } from "@/lib/auth/permissions";
 import * as JobPostingModel from "@/lib/models/jobPosting";
 import type { JobPosting, JobPostingData } from "@/lib/models/jobPosting";
+import * as UserModel from "@/lib/models/user";
+import type { Account } from "@/lib/models/user";
 import { clientMessageFor, PAGE_ERROR } from "./databaseErrors";
-import { withPageMessages } from "./pageMessages";
+import { NOT_ALLOWED, withPageMessages } from "./pageMessages";
 
 export type JobPostingResult = { jobPosting: JobPosting } | { error: string };
 export type JobPostingsResult = { jobPostings: JobPosting[] };
@@ -27,9 +30,11 @@ async function safely<T>(action: () => Promise<T>): Promise<T | { error: string 
 
 // Creates a job posting from the form's title and company. Returns { jobPosting } on success,
 // or { error } with the Model's message (e.g. "title" can't be empty), or if saving failed.
-async function createForModel(data: JobPostingData): Promise<JobPostingResult> {
+// Any logged-in user posts a job; the OWNER is always the logged-in user (`viewer`), never the form.
+async function createForModel(viewer: Account, data: JobPostingData): Promise<JobPostingResult> {
+  if (!canPostJob(viewer)) return { error: NOT_ALLOWED };
   return safely(async () => {
-    const result = await JobPostingModel.createJobPosting(data);
+    const result = await JobPostingModel.createJobPosting(data, viewer.id);
     return "error" in result ? { error: result.message } : { jobPosting: result.jobPosting };
   });
 }
@@ -47,8 +52,17 @@ export async function getById(id: number | string): Promise<JobPostingResult> {
 
 // Changes title and company. Returns { jobPosting } on success, or { error } if the id is invalid,
 // the posting doesn't exist, a rule is broken (e.g. an empty title), or saving failed.
-async function updateForModel(id: number | string, data: JobPostingData): Promise<JobPostingResult> {
+// The owner or an admin (a posting with no owner: only an admin) — the "own" rule, checked here.
+async function refuseUnlessOwner(viewer: Account, id: number | string): Promise<{ error: string } | null> {
+  const found = await JobPostingModel.getJobPostingById(id);
+  if ("error" in found) return { error: found.message };
+  return canEditJobPosting(viewer, found.jobPosting) ? null : { error: NOT_ALLOWED };
+}
+
+async function updateForModel(viewer: Account, id: number | string, data: JobPostingData): Promise<JobPostingResult> {
   return safely(async () => {
+    const refused = await refuseUnlessOwner(viewer, id);
+    if (refused) return refused;
     const result = await JobPostingModel.updateJobPosting(id, data);
     return "error" in result ? { error: result.message } : { jobPosting: result.jobPosting };
   });
@@ -56,8 +70,10 @@ async function updateForModel(id: number | string, data: JobPostingData): Promis
 
 // Deletes the job posting (and, by CASCADE in the database, its applications). Returns { id } on
 // success, or { error } if the id is invalid, there is none, or deleting failed.
-async function remove(id: number | string): Promise<DeleteResult> {
+async function remove(viewer: Account, id: number | string): Promise<DeleteResult> {
   return safely(async () => {
+    const refused = await refuseUnlessOwner(viewer, id);
+    if (refused) return refused;
     const result = await JobPostingModel.deleteJobPosting(id);
     if (typeof result === "object") return { error: result.message };
     return result ? { id: Number(id) } : { error: notFoundMessage(id) };
@@ -68,6 +84,13 @@ async function remove(id: number | string): Promise<DeleteResult> {
 // callers use JobPostingController.delete(id).
 // The page wording (BRAND.md voice) for the messages people see: the Models and the JSON API keep
 // their own exact messages (lib/controllers/pageMessages.ts).
+// The owner's name for the job posting page ("Posted by …"), or undefined: no owner (posted before
+// owners existed, or the owner was deleted). Read-only.
+export async function ownerName(jobPosting: JobPosting): Promise<string | undefined> {
+  if (jobPosting.createdBy === undefined) return undefined;
+  return (await UserModel.getUserById(jobPosting.createdBy))?.name;
+}
+
 export const create = withPageMessages(createForModel);
 export const update = withPageMessages(updateForModel);
 const removeForPage = withPageMessages(remove);

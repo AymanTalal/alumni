@@ -7,18 +7,24 @@ import JobCard from "./JobCard";
 // newest (the list is newest first) has the yellow top strip and a "New" chip. Each card links to
 // the posting's page, where Edit, Delete and the applicants are. Markup only: the page gets the
 // postings and each posting's application count and passes them in.
-// An empty list shows the empty state (illustration) with its ONE button, "Post a job".
+// An empty list shows the empty state (illustration) with its ONE button, "Post a job" — only for
+// someone who may post (logged in); a guest is asked to log in.
 
 type Props = {
   jobPostings: JobPosting[];
   applicationCounts: Record<number, number>; // job posting id → number of applications
+  canPost: boolean; // logged in (lib/auth/permissions.ts)
 };
 
-export default function JobPostingListView({ jobPostings, applicationCounts }: Props) {
+export default function JobPostingListView({ jobPostings, applicationCounts, canPost }: Props) {
   if (jobPostings.length === 0) {
-    return (
+    return canPost ? (
       <EmptyState title="No job postings yet." action={{ href: "/jobs/new", label: "Post a job" }}>
         Be the first to post one.
+      </EmptyState>
+    ) : (
+      <EmptyState title="No job postings yet." action={{ href: "/login?next=/jobs/new", label: "Log in to post a job" }}>
+        Members can share jobs with IU graduates.
       </EmptyState>
     );
   }

@@ -8,10 +8,26 @@
 // HTTP responses.
 // Unexpected errors (e.g. the database is down) are not caught here: the error handler middleware
 // (lib/middleware/errorHandler.ts) answers them — 400 for data the database rejects, 503 or 500.
+// Who may call each route is checked before the controller by the auth middleware (applying: a
+// graduate; the applicants and status changes: an admin); "own" rules need the row, so they are
+// checked here, through lib/auth/permissions.ts (403 "not allowed").
 
 import { NextResponse } from "next/server";
+import {
+  canApplyTo,
+  canChangeApplicationStatus,
+  canSeeAllApplications,
+  canSeeApplicants,
+  canSeeApplication,
+  canSeeApplicationsOf,
+  canWithdrawApplication,
+} from "@/lib/auth/permissions";
+import { requestUser } from "@/lib/auth/requestUser";
+import { notAllowed } from "@/lib/http/forbidden";
+import { loginRequired } from "@/lib/http/unauthorized";
 import { notFound } from "@/lib/http/notFound";
 import * as ApplicationModel from "@/lib/models/application";
+import * as JobPostingModel from "@/lib/models/jobPosting";
 import type { ApplicationData, ApplicationError } from "@/lib/models/application";
 
 // The second argument Next.js passes to a route handler under a [id] folder
@@ -69,29 +85,33 @@ async function readBody(request: Request): Promise<ApplicationData | null> {
   }
 }
 
-// POST /api/jobs/{id}/applications: user userId applies to job posting {id}. The body has userId
-// (required) and status (optional, "pending" if left out). The job posting id comes ONLY from the
-// URL: a jobPostingId (or id, createdAt, …) in the body is ignored.
-// 201 with the new application, 400 for invalid data or ids, 404 if the user or the posting
-// doesn't exist, or 409 if this user already applied to this posting.
+// POST /api/jobs/{id}/applications (graduates only): the logged-in user applies to job posting {id}.
+// "Self": the applicant is ALWAYS the logged-in user — a userId in the body is ignored — and a new
+// application is always "pending" (a status in the body is ignored too: only an admin changes it).
+// The job posting id comes ONLY from the URL. No body is needed. Not to your own posting (403, Q46).
+// 201 with the new application, 404 if the posting doesn't exist, or 409 if already applied.
 export const createForJob = async (request: Request, { params }: IdParams) => {
   const { id } = await params;
-  const body = await readBody(request);
-  if (body === null) return jsonError(BAD_BODY, 400);
+  const viewer = requestUser(request);
+  if (!viewer) return loginRequired(); // the route's auth step already answered this; never reached
 
-  const result = await ApplicationModel.createApplication({
-    userId: body.userId,
-    status: body.status,
-    jobPostingId: id,
-  });
-  if ("error" in result) return errorResponse(result, { userId: body.userId, jobPostingId: id });
+  // Question 46: a graduate may not apply to their OWN job posting → 403
+  // (the 404 guard has already checked that the posting exists; an invalid id is answered below)
+  const posting = await JobPostingModel.getJobPostingById(id);
+  if (!("error" in posting) && !canApplyTo(viewer, posting.jobPosting)) return notAllowed();
+
+  const result = await ApplicationModel.createApplication({ userId: viewer.id, jobPostingId: id });
+  if ("error" in result) return errorResponse(result, { userId: viewer.id, jobPostingId: id });
   return NextResponse.json(result.application, { status: 201 });
 };
 
 // GET /api/jobs/{id}/applications: the applications to job posting {id}, newest first.
 // 200 (an empty array if the posting has none), 400 for an invalid id, or 404 if the posting doesn't exist.
-export const getAllForJob = async (_request: Request, { params }: IdParams) => {
+// Who: an admin, or the posting's owner (Q47) — 403 for anyone else.
+export const getAllForJob = async (request: Request, { params }: IdParams) => {
   const { id } = await params;
+  const posting = await JobPostingModel.getJobPostingById(id);
+  if (!("error" in posting) && !canSeeApplicants(requestUser(request), posting.jobPosting)) return notAllowed();
   const result = await ApplicationModel.getApplicationsByJobPostingId(id);
   if ("error" in result) return errorResponse(result, { jobPostingId: id });
   return NextResponse.json(result.applications);
@@ -99,32 +119,47 @@ export const getAllForJob = async (_request: Request, { params }: IdParams) => {
 
 // GET /api/users/{id}/applications: user {id}'s applications, newest first.
 // 200 (an empty array if the user has none), 400 for an invalid id, or 404 if the user doesn't exist.
-export const getAllForUser = async (_request: Request, { params }: IdParams) => {
+export const getAllForUser = async (request: Request, { params }: IdParams) => {
   const { id } = await params;
+  if (!canSeeApplicationsOf(requestUser(request), Number(id))) return notAllowed(); // own, or an admin
   const result = await ApplicationModel.getApplicationsByUserId(id);
   if ("error" in result) return errorResponse(result, { userId: id });
   return NextResponse.json(result.applications);
 };
 
-// GET /api/applications: returns every application, newest first (an empty array if there are none). 200.
-export const getAll = async () => {
-  const { applications } = await ApplicationModel.getAllApplications();
-  return NextResponse.json(applications);
+// GET /api/applications (logged in): an admin gets every application, a graduate only their own,
+// newest first (an empty array if there are none). 200.
+export const getAll = async (request: Request) => {
+  const viewer = requestUser(request);
+  if (!viewer) return loginRequired(); // the route's auth step already answered this; never reached
+  if (canSeeAllApplications(viewer)) {
+    const { applications } = await ApplicationModel.getAllApplications();
+    return NextResponse.json(applications);
+  }
+  const own = await ApplicationModel.getApplicationsByUserId(viewer.id);
+  return "error" in own ? NextResponse.json([]) : NextResponse.json(own.applications);
 };
 
 // GET /api/applications/{id}: returns the application (200), 400 for an invalid id, or 404.
-export const getById = async (_request: Request, { params }: IdParams) => {
+export const getById = async (request: Request, { params }: IdParams) => {
   const { id } = await params;
   const result = await ApplicationModel.getApplicationById(id);
   if ("error" in result) return errorResponse(result, { applicationId: id });
+  if (!canSeeApplication(requestUser(request), result.application)) return notAllowed(); // own, or an admin
   return NextResponse.json(result.application);
 };
 
 // PATCH /api/applications/{id}: changes ONLY the status (JSON or form-data). Anything else in the
 // body (userId, jobPostingId, id, …) is ignored: an application's user and posting never change.
 // 200 with the updated application, 400 for an invalid id or a missing / invalid status, or 404.
+// Who: an admin, or the owner of the posting the application is for (Q47) — 403 for anyone else.
 export const updateStatus = async (request: Request, { params }: IdParams) => {
   const { id } = await params;
+  const found = await ApplicationModel.getApplicationById(id);
+  if ("error" in found) return errorResponse(found, { applicationId: id });
+  const posting = await JobPostingModel.getJobPostingById(found.application.jobPostingId);
+  if ("error" in posting || !canChangeApplicationStatus(requestUser(request), posting.jobPosting)) return notAllowed();
+
   const body = await readBody(request);
   if (body === null) return jsonError(BAD_BODY, 400);
 
@@ -134,8 +169,12 @@ export const updateStatus = async (request: Request, { params }: IdParams) => {
 };
 
 // DELETE /api/applications/{id}: removes the application. 204 with no body, 400 for an invalid id, or 404.
-const remove = async (_request: Request, { params }: IdParams) => {
+const remove = async (request: Request, { params }: IdParams) => {
   const { id } = await params;
+  const found = await ApplicationModel.getApplicationById(id);
+  if ("error" in found) return errorResponse(found, { applicationId: id });
+  if (!canWithdrawApplication(requestUser(request), found.application)) return notAllowed(); // own, or an admin
+
   const result = await ApplicationModel.deleteApplication(id);
   if (typeof result === "object") return errorResponse(result, { applicationId: id });
   if (!result) return notFound(`No application with id ${id}`);

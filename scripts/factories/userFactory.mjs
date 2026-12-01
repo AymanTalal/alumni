@@ -31,8 +31,10 @@ export function resetUserFactory() {
   counter = 0;
 }
 
-// Builds one user: { name, email, age, department, extra }. Any field in `overrides` replaces the
-// generated value. `extra` is the jsonb column for dynamic fields; every second user gets a city.
+// Builds one user: { name, email, age, department, graduationYear, extra }. Any field in `overrides`
+// replaces the generated value. `extra` is the jsonb column for dynamic fields; every second user
+// gets a city. Two out of three users get a graduation year (2012–2025); the others have none.
+// (No password here: the seed hashes SEED_USER_PASSWORD for every user. No role: always "graduate".)
 export function makeUser(overrides = {}) {
   const n = counter++;
   const first = FIRST_NAMES[n % FIRST_NAMES.length];
@@ -42,6 +44,7 @@ export function makeUser(overrides = {}) {
     email: `${toAscii(first)}.${toAscii(last)}${n + 1}@${EMAIL_DOMAINS[n % EMAIL_DOMAINS.length]}`,
     age: 22 + ((n * 7) % 24), // 22–45, satisfies CHECK (age >= 0)
     department: DEPARTMENTS[n % DEPARTMENTS.length],
+    graduationYear: n % 3 === 2 ? null : 2012 + ((n * 3) % 14), // 1950 … next year (CHECK)
     extra: n % 2 === 0 ? { city: CITIES[(n / 2) % CITIES.length] } : {},
     ...overrides,
   };

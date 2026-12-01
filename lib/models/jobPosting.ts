@@ -1,11 +1,16 @@
 // JobPosting Model (the "M" in MVC).
 // Owns the job posting data, its rules, and the only functions allowed to read or change it.
 // Stored in PostgreSQL (table "job_postings", created by migrations/003_create_job_postings.up.sql;
-// its owner column was removed by migrations/004_drop_job_postings_user_id.up.sql) and accessed
+// its owner column was removed by migrations/004_drop_job_postings_user_id.up.sql, and an optional
+// owner came back as created_by in migrations/008_add_job_postings_created_by.up.sql) and accessed
 // with plain, parameterized SQL through lib/db.ts — no ORM. No HTTP or Next.js code here.
 //
-// A job posting has NO owner (see ddd.md): users and job postings are linked only through the
-// applications join table (many-to-many), which comes in a later task.
+// The owner (createdBy) is the user who posted it, passed in by the controller from the login —
+// never read from the data — and only an admin can change it later (setJobPostingOwner, the admin
+// panel). NULL = no owner (posted before migration 008,
+// or the owner was deleted: ON DELETE SET NULL). WHO may edit or delete is checked by the
+// controllers (ddd.md, "Job posting ownership"). Users also apply to postings through the
+// applications join table (many-to-many).
 //
 // Unlike the User and Announcement models, the rules (validation) live here, and every function
 // reports problems as a result object instead of undefined, so a controller can tell them apart:
@@ -21,6 +26,7 @@ export type JobPosting = {
   id: number;
   title: string;
   company?: string;
+  createdBy?: number; // the owner (users.id, migration 008); left out when the posting has no owner
   createdAt: string;
   updatedAt: string;
 };
@@ -49,12 +55,13 @@ type JobPostingRow = {
   id: string;
   title: string;
   company: string | null;
+  created_by: string | null;
   created_at: Date;
   updated_at: Date;
 };
 
 // The columns every query returns
-const COLUMNS = "id, title, company, created_at, updated_at";
+const COLUMNS = "id, title, company, created_by, created_at, updated_at";
 
 // Turns a database row into the camelCase JobPosting the rest of the app uses.
 // An empty (NULL) company is left out, like a field that was never sent.
@@ -66,6 +73,7 @@ function toJobPosting(row: JobPostingRow): JobPosting {
     updatedAt: row.updated_at.toISOString(),
   };
   if (row.company !== null) jobPosting.company = row.company;
+  if (row.created_by !== null) jobPosting.createdBy = Number(row.created_by);
   return jobPosting;
 }
 
@@ -129,15 +137,17 @@ const postingNotFound = (id: number | string): JobPostingError => ({
 // ---- CRUD ------------------------------------------------------------------------------------
 
 // Adds a new posting (the database assigns the id and sets createdAt / updatedAt) and returns it.
-export async function createJobPosting(data: JobPostingData): Promise<JobPostingResult> {
+export async function createJobPosting(data: JobPostingData, ownerId: number): Promise<JobPostingResult> {
   const valid = validateJobPosting(data, { partial: false });
   if ("error" in valid) return valid;
 
+  // The owner is its own argument, never read from `data`: a createdBy / userId in a body is ignored.
+  // An owner id that doesn't exist (deleted a moment ago) is refused by the foreign key (23503 → 400).
   const [row] = await query<JobPostingRow>(
-    `INSERT INTO job_postings (title, company)
-     VALUES ($1, $2)
+    `INSERT INTO job_postings (title, company, created_by)
+     VALUES ($1, $2, $3)
      RETURNING ${COLUMNS}`,
-    [valid.data.title, valid.data.company ?? null],
+    [valid.data.title, valid.data.company ?? null, ownerId],
   );
   return { jobPosting: toJobPosting(row) };
 }
@@ -214,4 +224,55 @@ export async function deleteJobPosting(
 
   const rows = await query("DELETE FROM job_postings WHERE id = $1 RETURNING id", [postingId]);
   return rows.length > 0;
+}
+
+// ---- For the admin panel ----------------------------------------------------------------------
+
+// A posting with its owner's name and its number of applications (read-only, one query)
+export type AdminJobPosting = JobPosting & { ownerName?: string; applicationCount: number };
+
+// With `ownerId`, only that user's postings ("My job postings" on /me/jobs).
+export async function getJobPostingsForAdmin(ownerId?: number): Promise<AdminJobPosting[]> {
+  const rows = await query<JobPostingRow & { owner_name: string | null; application_count: string }>(
+    `SELECT j.id, j.title, j.company, j.created_by, j.created_at, j.updated_at,
+            u.name AS owner_name,
+            (SELECT count(*) FROM applications a WHERE a.job_posting_id = j.id) AS application_count
+       FROM job_postings j
+       LEFT JOIN users u ON u.id = j.created_by
+      WHERE ($1::bigint IS NULL OR j.created_by = $1)
+      ORDER BY j.created_at DESC, j.id DESC`,
+    [ownerId ?? null],
+  );
+  return rows.map((row) => ({
+    ...toJobPosting(row),
+    ...(row.owner_name !== null && { ownerName: row.owner_name }),
+    applicationCount: Number(row.application_count),
+  }));
+}
+
+export type SetOwnerResult = { jobPosting: JobPosting } | JobPostingError | { error: "owner-not-found"; message: string };
+
+// Sets or changes a posting's owner (null = no owner). This is the ONLY way the owner changes after a
+// posting is created — an admin, in the admin panel (who may is checked by the controller). An owner
+// id that doesn't exist is refused by the foreign key and reported as "owner-not-found".
+export async function setJobPostingOwner(id: number | string, ownerId: number | null): Promise<SetOwnerResult> {
+  const postingId = parseId(id);
+  if (postingId === null) return invalidId(id);
+  if (ownerId !== null && !(Number.isSafeInteger(ownerId) && ownerId > 0)) {
+    return { error: "owner-not-found", message: `User id "${ownerId}" is not a valid number` };
+  }
+  try {
+    const [row] = await query<JobPostingRow>(
+      `UPDATE job_postings SET created_by = $2, updated_at = now() WHERE id = $1 RETURNING ${COLUMNS}`,
+      [postingId, ownerId],
+    );
+    return row ? { jobPosting: toJobPosting(row) } : postingNotFound(id);
+  } catch (error) {
+    // Expected: the chosen owner was deleted a moment ago. Anything else goes on to the caller.
+    const { code, constraint } = error as { code?: unknown; constraint?: unknown };
+    if (code === "23503" && constraint === "job_postings_created_by_fkey") {
+      return { error: "owner-not-found", message: `No user with id ${ownerId}` };
+    }
+    throw error;
+  }
 }

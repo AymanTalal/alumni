@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { requireLogin } from "@/lib/middleware/auth";
 import * as ApplicationController from "@/lib/controllers/ApplicationController";
 import * as JobPostingController from "@/lib/controllers/JobPostingController";
 import type { ApplicationFormState } from "@/lib/views/applications/ApplicationCreateForm";
@@ -16,6 +17,8 @@ import type { JobPostingFormState } from "@/lib/views/jobs/JobPostingCreateForm"
 // and Next.js runs the matching function here on the server.
 // No data logic in this file: each action reads the form, calls JobPostingController or
 // ApplicationController (which call the Models, where the rules live), and returns the result or redirects.
+// Every action first asks who is logged in (requireLogin: a guest goes to /login and comes back);
+// the controller then checks the permission (lib/auth/permissions.ts) — the forms aren't the rule.
 
 // Reads one text field as typed ("" if it was left empty).
 function text(formData: FormData, key: string): string {
@@ -39,7 +42,8 @@ export async function createJobPostingAction(
 ): Promise<JobPostingFormState> {
   const values = { title: text(formData, "title"), company: text(formData, "company") };
 
-  const result = await JobPostingController.create(values);
+  const viewer = await requireLogin("/jobs/new"); // a guest goes to /login
+  const result = await JobPostingController.create(viewer, values);
 
   // Validation failed (e.g. an empty title): show the error and keep what was typed
   if ("error" in result) {
@@ -60,7 +64,8 @@ export async function updateJobPostingAction(
 ): Promise<JobPostingFormState> {
   const values = { title: text(formData, "title"), company: text(formData, "company") };
 
-  const result = await JobPostingController.update(jobPostingId, values);
+  const viewer = await requireLogin(`/jobs/${jobPostingId}/edit`);
+  const result = await JobPostingController.update(viewer, jobPostingId, values);
 
   // Validation failed or the posting no longer exists: show the error and keep what was typed
   if ("error" in result) {
@@ -77,7 +82,8 @@ export async function updateJobPostingAction(
 // the button. The database also deletes the posting's applications (ON DELETE CASCADE).
 // (The form also passes the previous state and the form data, but delete doesn't need them.)
 export async function deleteJobPostingAction(jobPostingId: number): Promise<DeleteJobPostingState> {
-  const result = await JobPostingController.delete(jobPostingId);
+  const viewer = await requireLogin(`/jobs/${jobPostingId}`);
+  const result = await JobPostingController.delete(viewer, jobPostingId);
 
   // The posting doesn't exist (e.g. already deleted elsewhere): show a message by the button
   if ("error" in result) {
@@ -92,15 +98,14 @@ export async function deleteJobPostingAction(jobPostingId: number): Promise<Dele
 
 // ---- Applications (the Applications section on /jobs/{id}) -----------------------------------
 
-// Add (the "Add application" form). jobPostingId is bound by the form; the user comes from the dropdown.
-export async function createApplicationAction(
-  jobPostingId: number,
-  _previousState: ApplicationFormState,
-  formData: FormData,
-): Promise<ApplicationFormState> {
-  const result = await ApplicationController.createForJob(jobPostingId, field(formData, "userId"));
+// Apply (the "Apply" button on /jobs/{id}, graduates only). jobPostingId is bound by the form.
+// (The form also passes its previous state and the form data; applying needs neither.)
+export async function createApplicationAction(jobPostingId: number): Promise<ApplicationFormState> {
+  // "Self": the applicant is the logged-in user; the form sends no user (and one would be ignored)
+  const viewer = await requireLogin(`/jobs/${jobPostingId}`);
+  const result = await ApplicationController.createForJob(viewer, jobPostingId);
 
-  // No user chosen, user or posting gone, or already applied: show the error in the form
+  // Not a graduate, the posting is gone, or already applied: show the error in the form
   if ("error" in result) {
     return { error: result.error };
   }
@@ -109,7 +114,7 @@ export async function createApplicationAction(
   revalidatePath(`/jobs/${jobPostingId}`);
   revalidatePath(`/users/${result.application.userId}`);
   revalidatePath("/applications");
-  return { message: "Application added." };
+  return { message: "You applied to this job posting." };
 }
 
 // Change the status (the status form in each row, on /jobs/{id} and on /applications).
@@ -119,7 +124,8 @@ export async function updateApplicationStatusAction(
   _previousState: ApplicationFormState,
   formData: FormData,
 ): Promise<ApplicationFormState> {
-  const result = await ApplicationController.updateStatus(applicationId, field(formData, "status"));
+  const viewer = await requireLogin("/applications");
+  const result = await ApplicationController.updateStatus(viewer, applicationId, field(formData, "status"));
 
   // Status not allowed, or the application no longer exists: show the error by the form
   if ("error" in result) {
@@ -139,7 +145,8 @@ export async function updateApplicationStatusAction(
 export async function deleteApplicationAction(
   applicationId: number,
 ): Promise<DeleteApplicationState> {
-  const result = await ApplicationController.delete(applicationId);
+  const viewer = await requireLogin("/applications");
+  const result = await ApplicationController.delete(viewer, applicationId);
 
   // The application doesn't exist (e.g. already removed elsewhere): show a message by the button
   if ("error" in result) {

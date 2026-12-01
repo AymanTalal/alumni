@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
+import { canWriteAnnouncements } from "@/lib/auth/permissions";
 import * as AnnouncementController from "@/lib/controllers/AnnouncementController";
+import { currentViewer } from "@/lib/middleware/auth";
 import AnnouncementDetailView from "@/lib/views/announcements/AnnouncementDetailView";
 import PageBand from "@/lib/views/ui/PageBand";
 import PageContainer from "@/lib/views/ui/PageContainer";
@@ -37,6 +39,7 @@ export default async function AnnouncementPage({ params }: PageProps<"/announcem
       <AnnouncementDetailView
         announcement={result.announcement}
         deleteAction={deleteAnnouncementAction}
+        canEdit={canWriteAnnouncements(await currentViewer())}
       />
     </PageContainer>
   );

@@ -7,8 +7,14 @@
 //   node scripts/seed.mjs --fresh   (npm run seed:fresh)  delete all users, announcements and job
 //                                                         postings (and so all applications), then seed
 //
-// Applications are not seeded. Job postings have no owner, so they are checked and cleared on their
-// own: deleting users doesn't remove them.
+// Applications are not seeded. Job postings are checked and cleared on their own (deleting users
+// doesn't remove them: their owner becomes NULL); seeded together with the users, each gets a seeded
+// user as its owner (created_by, migration 008).
+//
+// Every seeded user is a "graduate" and gets the bcrypt hash of SEED_USER_PASSWORD (a development
+// password from .env; .env.example only holds a placeholder). The plain password is never stored or
+// printed. Without SEED_USER_PASSWORD the users are seeded without a password (they can't log in).
+// No admin is created here.
 //
 // Plain SQL through pg, no ORM. Every insert uses parameters ($1, $2, …), never string concatenation.
 // Connects with the DATABASE_URL environment variable (see .env.example). Refuses to run in production.
@@ -16,21 +22,30 @@
 import { makeAnnouncements, resetAnnouncementFactory } from "./factories/announcementFactory.mjs";
 import { makeJobPostings, resetJobPostingFactory } from "./factories/jobPostingFactory.mjs";
 import { makeUsers, resetUserFactory } from "./factories/userFactory.mjs";
+import bcrypt from "bcryptjs";
 import { connect, fail, getDatabaseUrl } from "./lib/database.mjs";
 
 const USER_COUNT = 10;
 const ANNOUNCEMENT_COUNT = 8;
 const JOB_POSTING_COUNT = 10;
 
-// Inserts the users and returns how many were inserted
-async function insertUsers(client, users) {
+// The same cost as the User Model (lib/models/user.ts)
+const BCRYPT_COST = 12;
+
+// Inserts the users and returns their new ids. Each user gets their own salted hash of the seed
+// password (or no password if SEED_USER_PASSWORD isn't set), and the role "graduate".
+async function insertUsers(client, users, seedPassword) {
+  const ids = [];
   for (const user of users) {
-    await client.query(
-      "INSERT INTO users (name, email, age, department, extra) VALUES ($1, $2, $3, $4, $5)",
-      [user.name, user.email, user.age, user.department, JSON.stringify(user.extra)],
+    const passwordHash = seedPassword ? await bcrypt.hash(seedPassword, BCRYPT_COST) : null;
+    const { rows } = await client.query(
+      "INSERT INTO users (name, email, age, department, graduation_year, extra, role, password_hash) " +
+        "VALUES ($1, $2, $3, $4, $5, $6, 'graduate', $7) RETURNING id",
+      [user.name, user.email, user.age, user.department, user.graduationYear, JSON.stringify(user.extra), passwordHash],
     );
+    ids.push(rows[0].id);
   }
-  return users.length;
+  return ids;
 }
 
 // Inserts the announcements and returns how many were inserted
@@ -50,12 +65,15 @@ async function insertAnnouncements(client, announcements) {
   return announcements.length;
 }
 
-// Inserts the job postings and returns how many were inserted
-async function insertJobPostings(client, jobPostings) {
-  for (const jobPosting of jobPostings) {
+// Inserts the job postings and returns how many were inserted. Each gets an OWNER (created_by,
+// migration 008) from `ownerIds`, in turn — the users seeded in the same run; with no seeded users
+// (job postings seeded on their own) they have no owner (NULL: only an admin may edit them).
+async function insertJobPostings(client, jobPostings, ownerIds) {
+  for (const [index, jobPosting] of jobPostings.entries()) {
+    const owner = ownerIds.length > 0 ? ownerIds[index % ownerIds.length] : null;
     await client.query(
-      "INSERT INTO job_postings (title, company, created_at, updated_at) VALUES ($1, $2, $3, $4)",
-      [jobPosting.title, jobPosting.company, jobPosting.createdAt, jobPosting.updatedAt],
+      "INSERT INTO job_postings (title, company, created_by, created_at, updated_at) VALUES ($1, $2, $3, $4, $5)",
+      [jobPosting.title, jobPosting.company, owner, jobPosting.createdAt, jobPosting.updatedAt],
     );
   }
   return jobPostings.length;
@@ -79,6 +97,8 @@ async function main() {
   }
 
   const client = await connect(getDatabaseUrl(fresh ? "npm run seed:fresh" : "npm run seed"));
+  // Read after getDatabaseUrl, which loads a local .env file when one exists
+  const seedPassword = process.env.SEED_USER_PASSWORD || "";
 
   try {
     // The tables are created by the migrations; stop with a clear message if they're missing
@@ -140,21 +160,30 @@ async function main() {
 
       // Same data on every run: start the factories from their first value
       const seeded = [];
+      let userIds = [];
       if (seedUsersAndAnnouncements) {
         resetUserFactory();
         resetAnnouncementFactory();
-        const userCount = await insertUsers(client, makeUsers(USER_COUNT));
+        userIds = await insertUsers(client, makeUsers(USER_COUNT), seedPassword);
+        const userCount = userIds.length;
         const announcementCount = await insertAnnouncements(client, makeAnnouncements(ANNOUNCEMENT_COUNT));
         seeded.push(`${userCount} users`, `${announcementCount} announcements`);
       }
       if (seedJobPostings) {
         resetJobPostingFactory();
-        const jobPostingCount = await insertJobPostings(client, makeJobPostings(JOB_POSTING_COUNT));
+        const jobPostingCount = await insertJobPostings(client, makeJobPostings(JOB_POSTING_COUNT), userIds);
         seeded.push(`${jobPostingCount} job postings`);
       }
 
       await client.query("COMMIT");
       console.log(`✔ Seeded ${seeded.join(", ")}.`);
+      if (seedUsersAndAnnouncements) {
+        console.log(
+          seedPassword
+            ? "  The seeded users' password is the SEED_USER_PASSWORD from your .env."
+            : "  SEED_USER_PASSWORD is not set, so the seeded users have no password yet.",
+        );
+      }
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;

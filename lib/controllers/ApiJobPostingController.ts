@@ -1,5 +1,8 @@
-// Job Posting Controller for the JSON API side (used by the /api/jobs and /api/jobs/{id} routes).
-// Job postings have no owner: users and postings are linked only through applications (a later task).
+// Job Posting Controller for the JSON API side (used by /api/jobs, /api/jobs/{id} and
+// /api/users/{id}/jobs). A posting's OWNER (createdBy) is the logged-in user who posted it — never
+// taken from the body; the owner or an admin may change or delete it (403 "not allowed" otherwise).
+// Who may call each route is checked before the controller by the auth middleware; the ownership
+// rules need the posting, so they are checked here, through lib/auth/permissions.ts.
 // Each function takes the Request (and the route params where needed), calls the JobPosting Model,
 // and returns a NextResponse.json() with the right status code.
 // It never stores data itself and has no rules of its own: the rules live in the JobPosting Model
@@ -8,6 +11,10 @@
 // (lib/middleware/errorHandler.ts) answers them — 400 for data the database rejects, 503 or 500.
 
 import { NextResponse } from "next/server";
+import { canEditJobPosting, canPostJobFor } from "@/lib/auth/permissions";
+import { requestUser } from "@/lib/auth/requestUser";
+import { notAllowed } from "@/lib/http/forbidden";
+import { loginRequired } from "@/lib/http/unauthorized";
 import { notFound } from "@/lib/http/notFound";
 import * as JobPostingModel from "@/lib/models/jobPosting";
 import type { JobPostingData, JobPostingError } from "@/lib/models/jobPosting";
@@ -60,17 +67,44 @@ async function readBody(request: Request): Promise<JobPostingData | null> {
   }
 }
 
-// POST /api/jobs: creates a job posting from the body (JSON or form-data): title (required) and
-// company. Any id, userId or createdAt in the body is ignored. 201 with the new posting, or 400 for
-// invalid data or a body that isn't JSON / form-data.
+// POST /api/jobs (logged in): creates a job posting from the body (JSON or form-data): title
+// (required) and company. The OWNER is the logged-in user — any id, userId, createdBy or createdAt in
+// the body is ignored. 201 with the new posting, or 400 for invalid data or a body that isn't JSON /
+// form-data.
 export const create = async (request: Request) => {
+  const viewer = requestUser(request);
+  if (!viewer) return loginRequired(); // the route's auth step already answered this; never reached
+
   const body = await readBody(request);
   if (body === null) return jsonError(BAD_BODY, 400);
 
-  const result = await JobPostingModel.createJobPosting(body);
+  const result = await JobPostingModel.createJobPosting(body, viewer.id);
   if ("error" in result) return errorResponse(result);
   return NextResponse.json(result.jobPosting, { status: 201 });
 };
+
+// POST /api/users/{id}/jobs (logged in): creates a job posting OWNED BY user {id} (the 404 guard has
+// checked that the user exists). Only for yourself, or an admin for anyone: otherwise 403.
+// The same body and answers as POST /api/jobs.
+export const createForUser = async (request: Request, { params }: IdParams) => {
+  const { id } = await params;
+  if (!canPostJobFor(requestUser(request), Number(id))) return notAllowed();
+
+  const body = await readBody(request);
+  if (body === null) return jsonError(BAD_BODY, 400);
+
+  const result = await JobPostingModel.createJobPosting(body, Number(id));
+  if ("error" in result) return errorResponse(result);
+  return NextResponse.json(result.jobPosting, { status: 201 });
+};
+
+// May the logged-in user edit or delete posting {id}? Its owner or an admin; a posting with no owner
+// only an admin. Returns the Response to send when the answer is no (or the posting doesn't exist).
+async function refuseUnlessOwner(request: Request, id: string): Promise<Response | null> {
+  const found = await JobPostingModel.getJobPostingById(id);
+  if ("error" in found) return errorResponse(found, id);
+  return canEditJobPosting(requestUser(request), found.jobPosting) ? null : notAllowed();
+}
 
 // GET /api/jobs: returns every job posting, newest first (an empty array if there are none). 200.
 export const getAll = async () => {
@@ -91,6 +125,9 @@ export const getById = async (_request: Request, { params }: IdParams) => {
 // 200 with the updated posting, 400 for an invalid id or invalid data, or 404.
 export const update = async (request: Request, { params }: IdParams) => {
   const { id } = await params;
+  const refused = await refuseUnlessOwner(request, id); // the owner or an admin, else 403
+  if (refused) return refused;
+
   const body = await readBody(request);
   if (body === null) return jsonError(BAD_BODY, 400);
 
@@ -100,8 +137,11 @@ export const update = async (request: Request, { params }: IdParams) => {
 };
 
 // DELETE /api/jobs/{id}: removes the posting. 204 with no body, 400 for an invalid id, or 404.
-const remove = async (_request: Request, { params }: IdParams) => {
+const remove = async (request: Request, { params }: IdParams) => {
   const { id } = await params;
+  const refused = await refuseUnlessOwner(request, id); // the owner or an admin, else 403
+  if (refused) return refused;
+
   const result = await JobPostingModel.deleteJobPosting(id);
   if (typeof result === "object") return errorResponse(result, id);
   if (!result) return jobPostingNotFound(id);

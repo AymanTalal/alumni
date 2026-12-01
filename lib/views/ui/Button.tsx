@@ -30,7 +30,7 @@ const VARIANTS: Record<ButtonVariant, string> = {
 
 const SIZES: Record<ButtonSize, string> = {
   md: "px-4 py-2 text-sm",
-  sm: "px-2.5 py-1 text-sm",
+  sm: "h-8 px-2.5 text-sm", // the same height as a compact Select (h-8), so row actions line up
 };
 
 // The class list for a button of this variant and size (also used for links that look like buttons)

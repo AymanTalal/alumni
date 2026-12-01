@@ -4,6 +4,7 @@
 #   app     → the Next.js app (API + pages) on http://localhost:3000, started after migrate succeeds
 #   seed    → (only with the "seed" profile) fills the database with sample data, then exits:
 #             docker compose --profile seed run --rm seed
+#   seed-admin → (the "seed" profile too) makes ADMIN_EMAIL an admin: docker compose --profile seed run --rm seed-admin
 #
 # The app keeps no data in memory: it stores everything in PostgreSQL (the db service), whose files
 # live in the "pgdata" volume, so they survive `docker compose down` (see "The Forgetting Test" in README.md).
@@ -20,6 +21,9 @@ services:
     environment:
       # "db" is the database service's name, which Docker's network resolves to its container
       DATABASE_URL: postgresql://${POSTGRES_USER:-alumni}:${POSTGRES_PASSWORD:-alumni_dev_password}@db:5432/${POSTGRES_DB:-alumni}
+      # Signs the login tokens; read from .env (no default on purpose: without it, logging in fails
+      # with a clear "JWT_SECRET is not set" message instead of using a known secret)
+      JWT_SECRET: ${JWT_SECRET:-}
     depends_on:
       db:
         condition: service_healthy
@@ -53,6 +57,27 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-alumni}:${POSTGRES_PASSWORD:-alumni_dev_password}@db:5432/${POSTGRES_DB:-alumni}
       # The image sets NODE_ENV=production, and the seed refuses to run in production
       NODE_ENV: development
+      # The seeded users' development password, from .env (empty = seeded without a password)
+      SEED_USER_PASSWORD: ${SEED_USER_PASSWORD:-}
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
+  # Make an admin (also allowed in production). Not started by a plain `docker compose up`:
+  #   docker compose --profile seed run --rm seed-admin
+  # Reads ADMIN_EMAIL, ADMIN_PASSWORD and ADMIN_NAME from .env; never prints the password.
+  seed-admin:
+    build: .
+    profiles: ["seed"]
+    command: ["npm", "run", "seed:admin"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-alumni}:${POSTGRES_PASSWORD:-alumni_dev_password}@db:5432/${POSTGRES_DB:-alumni}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_NAME: ${ADMIN_NAME:-}
     depends_on:
       db:
         condition: service_healthy

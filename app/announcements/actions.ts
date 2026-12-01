@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { requireLogin } from "@/lib/middleware/auth";
 import * as AnnouncementController from "@/lib/controllers/AnnouncementController";
 import type { AnnouncementFormState } from "@/lib/views/announcements/AnnouncementCreateForm";
 import type { DeleteAnnouncementState } from "@/lib/views/announcements/DeleteAnnouncementButton";
@@ -11,6 +12,8 @@ import type { DeleteAnnouncementState } from "@/lib/views/announcements/DeleteAn
 // and Next.js runs the matching function here on the server.
 // No data logic in this file: each action reads the form, calls AnnouncementController
 // (which validates and calls the Announcement Model), and returns the result or redirects.
+// Every action first asks who is logged in (requireLogin: a guest goes to /login and comes back);
+// the controller then checks the permission (lib/auth/permissions.ts) — the forms aren't the rule.
 
 // Create: empty optional fields are left out, like when they aren't sent to the API.
 function field(formData: FormData, key: string): string | undefined {
@@ -35,7 +38,8 @@ export async function createAnnouncementAction(
     author: field(formData, "author"),
   };
 
-  const result = await AnnouncementController.create(values);
+  const viewer = await requireLogin("/announcements/new"); // a guest goes to /login
+  const result = await AnnouncementController.create(viewer, values);
 
   // Validation failed (e.g. "title" or "content" missing): show the error and keep what was typed
   if ("error" in result) {
@@ -62,7 +66,8 @@ export async function updateAnnouncementAction(
     author: text(formData, "author"),
   };
 
-  const result = await AnnouncementController.update(announcementId, values);
+  const viewer = await requireLogin(`/announcements/${announcementId}/edit`);
+  const result = await AnnouncementController.update(viewer, announcementId, values);
 
   // Validation failed or the announcement no longer exists: show the error and keep what was typed
   if ("error" in result) {
@@ -81,7 +86,8 @@ export async function updateAnnouncementAction(
 export async function deleteAnnouncementAction(
   announcementId: number,
 ): Promise<DeleteAnnouncementState> {
-  const result = await AnnouncementController.delete(announcementId);
+  const viewer = await requireLogin(`/announcements/${announcementId}`);
+  const result = await AnnouncementController.delete(viewer, announcementId);
 
   // The announcement doesn't exist (e.g. already deleted elsewhere): show a message by the button
   if ("error" in result) {

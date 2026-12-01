@@ -30,7 +30,7 @@ export default function ApplicationStatusForm({ applicationId, status, statuses,
   return (
     <form action={formAction} className="inline-flex flex-col">
       <div className="flex items-center gap-2">
-        <Select name="status" defaultValue={status} aria-label="Status" className="w-auto py-1 text-sm">
+        <Select name="status" defaultValue={status} aria-label="Status" compact className="w-auto">
           {statuses.map((value) => (
             <option key={value} value={value}>
               {STATUS_LABELS[value]}

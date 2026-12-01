@@ -6,13 +6,17 @@ import AnnouncementCard from "./AnnouncementCard";
 // browsing pages) — the same cards as the homepage: a date block, the title, a two-line preview and
 // the author. Each card links to the announcement's page, where Edit and Delete are. Markup only:
 // the page gets the announcements from AnnouncementController and passes them in.
-// An empty list shows the empty state (illustration) with its ONE button, "Post an announcement".
+// An empty list shows the empty state (illustration) with its ONE button, "Post an announcement" —
+// only for an admin (lib/auth/permissions.ts).
 
-export default function AnnouncementListView({ announcements }: { announcements: Announcement[] }) {
+export default function AnnouncementListView({ announcements, canPost }: { announcements: Announcement[]; canPost: boolean }) {
   if (announcements.length === 0) {
     return (
-      <EmptyState title="No announcements yet." action={{ href: "/announcements/new", label: "Post an announcement" }}>
-        Share the first news with our graduates.
+      <EmptyState
+        title="No announcements yet."
+        action={canPost ? { href: "/announcements/new", label: "Post an announcement" } : undefined}
+      >
+        {canPost ? "Share the first news with our graduates." : "News from the university will appear here."}
       </EmptyState>
     );
   }

@@ -1,3 +1,5 @@
+import { canWriteAnnouncements } from "@/lib/auth/permissions";
+import { allowOnly, requireLogin } from "@/lib/middleware/auth";
 import AnnouncementCreateForm from "@/lib/views/announcements/AnnouncementCreateForm";
 import { MegaphoneIcon } from "@/lib/views/ui/icons";
 import PageBand from "@/lib/views/ui/PageBand";
@@ -12,7 +14,9 @@ import { createAnnouncementAction } from "../actions";
 
 export const metadata = { title: "Post an announcement" };
 
-export default function NewAnnouncementPage() {
+export default async function NewAnnouncementPage() {
+  // Posting an announcement: an admin only — a guest goes to /login, anyone else sees the 403 page
+  allowOnly(canWriteAnnouncements(await requireLogin("/announcements/new")));
   return (
     <PageContainer
       width="narrow"

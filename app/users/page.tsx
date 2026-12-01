@@ -1,5 +1,7 @@
 import { connection } from "next/server";
+import { canAddUser } from "@/lib/auth/permissions";
 import * as UserController from "@/lib/controllers/UserController";
+import { requireLogin } from "@/lib/middleware/auth";
 import { ButtonLink } from "@/lib/views/ui/Button";
 import PageBand from "@/lib/views/ui/PageBand";
 import PageContainer from "@/lib/views/ui/PageContainer";
@@ -18,6 +20,9 @@ export default async function UsersPage() {
   // (otherwise Next.js could render this page once at build time, when the list is empty)
   await connection();
 
+  // See users: logged in only — a guest goes to /login?next=/users and comes back after logging in
+  const viewer = await requireLogin("/users");
+  const canAdd = canAddUser(viewer); // "Add a graduate": an admin only
   const { users } = await UserController.getAll();
 
   return (
@@ -26,10 +31,10 @@ export default async function UsersPage() {
         <PageBand
           eyebrow="Directory"
           title="Graduates & students"
-          description="Find a graduate, or add one to the directory."
+          description={canAdd ? "Find a graduate, or add one to the directory." : "Find a graduate."}
           count={users.length === 1 ? "1 person" : `${users.length} people`}
           actions={
-            users.length > 0 ? (
+            users.length > 0 && canAdd ? (
               <ButtonLink href="/users/new" variant="onAction">
                 Add a graduate
               </ButtonLink>
@@ -38,7 +43,7 @@ export default async function UsersPage() {
         />
       }
     >
-      <UserListView users={users} />
+      <UserListView users={users} canAdd={canAdd} />
     </PageContainer>
   );
 }

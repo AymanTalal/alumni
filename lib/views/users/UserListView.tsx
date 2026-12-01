@@ -5,13 +5,14 @@ import PersonCard from "./PersonCard";
 // View: the people on /users as a grid of person cards (DESIGN.md §9, browsing pages): avatar,
 // name, department chip, city — each card links to the person's page, where Edit and Delete are.
 // Markup only: the page gets the users from UserController and passes them in.
-// An empty list shows the empty state (illustration) with its ONE button, "Add a graduate".
+// An empty list shows the empty state (illustration) with its ONE button, "Add a graduate" — only
+// for an admin (lib/auth/permissions.ts).
 
-export default function UserListView({ users }: { users: User[] }) {
+export default function UserListView({ users, canAdd }: { users: User[]; canAdd: boolean }) {
   if (users.length === 0) {
     return (
-      <EmptyState title="No graduates yet." action={{ href: "/users/new", label: "Add a graduate" }}>
-        Add the first one to start the directory.
+      <EmptyState title="No graduates yet." action={canAdd ? { href: "/users/new", label: "Add a graduate" } : undefined}>
+        {canAdd ? "Add the first one to start the directory." : "The directory is empty for now."}
       </EmptyState>
     );
   }

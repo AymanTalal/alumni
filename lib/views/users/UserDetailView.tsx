@@ -24,9 +24,11 @@ function labelFor(field: string): string {
 type Props = {
   user: User;
   deleteAction: (userId: number, state: DeleteUserState, formData: FormData) => Promise<DeleteUserState>;
+  canEdit: boolean; // own profile, or an admin
+  canDelete: boolean; // an admin
 };
 
-export default function UserDetailView({ user, deleteAction }: Props) {
+export default function UserDetailView({ user, deleteAction, canEdit, canDelete }: Props) {
   const city = typeof user.city === "string" && user.city.trim() !== "" ? user.city : undefined;
   const extras = Object.entries(user).filter(([field, value]) => !SHOWN.has(field) && value !== undefined && value !== "");
 
@@ -52,12 +54,17 @@ export default function UserDetailView({ user, deleteAction }: Props) {
         </>
       }
       actions={
-        <>
-          <ButtonLink href={`/users/${user.id}/edit`} variant="secondary">
-            Edit
-          </ButtonLink>
-          <DeleteUserButton userId={user.id} userName={user.name} action={deleteAction} size="md" />
-        </>
+        canEdit || canDelete ? (
+          <>
+            {/* Only the buttons this viewer may use (lib/auth/permissions.ts); the server checks again */}
+            {canEdit && (
+              <ButtonLink href={`/users/${user.id}/edit`} variant="secondary">
+                Edit
+              </ButtonLink>
+            )}
+            {canDelete && <DeleteUserButton userId={user.id} userName={user.name} action={deleteAction} size="md" />}
+          </>
+        ) : undefined
       }
     />
   );

@@ -1,5 +1,7 @@
 import { connection } from "next/server";
+import { canAddUser, canSeeUsers, canWriteAnnouncements } from "@/lib/auth/permissions";
 import * as HomeController from "@/lib/controllers/HomeController";
+import { currentViewer } from "@/lib/middleware/auth";
 import HomeView from "@/lib/views/home/HomeView";
 
 // Route: "/"  (file: app/page.tsx)
@@ -16,5 +18,18 @@ export default async function HomePage() {
   const overview = await HomeController.getOverview();
 
   // HomeView renders the page's <main> itself: the full-width green hero band, then the content
-  return <HomeView {...overview} />;
+  // What this viewer may see and do (lib/auth/permissions.ts): a guest sees no names (see users:
+  // logged in only), so the people sections are left out; the counts stay (ddd.md, question 44)
+  const viewer = await currentViewer();
+  return (
+    <HomeView
+      {...overview}
+      access={{
+        loggedIn: viewer !== null,
+        seePeople: canSeeUsers(viewer),
+        addPeople: canAddUser(viewer),
+        postAnnouncements: canWriteAnnouncements(viewer),
+      }}
+    />
+  );
 }

@@ -175,6 +175,7 @@ const exampleJobPosting = {
   id: 1,
   title: "Junior Developer",
   company: "Acme",
+  createdBy: 3,
   createdAt: "2026-10-21T09:30:00.000Z",
   updatedAt: "2026-10-21T09:30:00.000Z",
 };
@@ -277,6 +278,19 @@ const alreadyApplied = {
     "database's unique rule rejects the second one, even when two requests arrive at once)",
 };
 
+// The 400 of the /api/me routes: every broken field at once (ValidationFailed)
+const fieldsResponse = (example: Record<string, string>) => ({
+  description: "Every broken field at once, or a body that isn't JSON / form-data",
+  content: {
+    "application/json": {
+      schema: { oneOf: [{ $ref: "#/components/schemas/ValidationFailed" }, { $ref: "#/components/schemas/Error" }] },
+      example: { error: "validation failed", fields: example },
+    },
+  },
+});
+const FIELDS_400_PROFILE = fieldsResponse({ name: "Enter your name (2 to 100 characters)." });
+const FIELDS_400_PASSWORD = fieldsResponse({ currentPassword: "The current password is not correct." });
+
 export const openApiSpec = {
   openapi: "3.0.3",
   info: {
@@ -288,9 +302,15 @@ export const openApiSpec = {
       "restarts; ids and timestamps are assigned by the database. The API and the HTML pages " +
       "share the same data: a user created with " +
       "POST /api/users appears at /users, and an announcement created with " +
-      "POST /api/announcements appears at /announcements. Job postings have no owner: they are " +
-      "created with POST /api/jobs, and users are linked to postings only through applications " +
-      "(POST /api/jobs/{id}/applications).",
+      "POST /api/announcements appears at /announcements. A job posting's owner is the logged-in " +
+      "user who posted it (POST /api/jobs or POST /api/users/{id}/jobs); users apply to postings " +
+      "through applications (POST /api/jobs/{id}/applications).\n\n" +
+      "**Who may do what.** Operations with a lock need a token: run `POST /api/login`, click " +
+      "**Authorize** and paste the token. Without a valid token they answer **401** " +
+      '`{ "error": "login required" }` (I don\'t know who you are); with a token but not the right ' +
+      'role or record, **403** `{ "error": "not allowed" }` (I know who you are, and the answer is no). ' +
+      "The auth middleware checks this BEFORE the 404 guard, so a guest gets 401, not 404. Each " +
+      "operation says who may call it.",
   },
   tags: [
     { name: "Health", description: "Server status" },
@@ -299,6 +319,51 @@ export const openApiSpec = {
       description: "Every API path no route matches answers the JSON 404 { error, reason }",
     },
     { name: "API Users", description: "JSON API: create, read, update and delete users" },
+    {
+      name: "API Register",
+      description:
+        "JSON API: sign up (public). Creates an account with a password; the new user is always a " +
+        "graduate. Log in with POST /api/login.",
+    },
+    {
+      name: "Register (pages)",
+      description: "The public sign-up page and its confirmation page",
+    },
+    {
+      name: "Admin (pages)",
+      description:
+        "The admin panel (HTML, admins only): a guest is redirected to /login?next=…, a logged-in " +
+        "graduate gets the 403 page. Its forms are Server Actions (app/admin/actions.ts) that check the " +
+        "admin role themselves too — browser only, not REST endpoints.",
+    },
+    {
+      name: "API Me",
+      description:
+        "Your own account (needs a token; Authorize first): change your profile and password, your " +
+        "applications, the job postings you own. Always the logged-in user — there is no id in the URL, " +
+        "and an id in the body is ignored, so nobody can read or change someone else's data here.",
+    },
+    {
+      name: "Me (pages)",
+      description:
+        "The personal area (HTML, logged in only — a guest is sent to /login?next=…): /me (My profile and " +
+        "Change password), /me/edit, /me/applications, /me/jobs. Always the logged-in user's own data.",
+    },
+    {
+      name: "API Auth",
+      description:
+        "JSON API: log in and \"who am I\". `POST /api/login` gives a token (a JWT, valid for 1 day); " +
+        "send it as `Authorization: Bearer <token>`. **In Swagger:** run `POST /api/login`, copy the " +
+        "`token`, click **Authorize** and paste it (without the word Bearer). Then `GET /api/me` works. " +
+        "No other route needs a token yet: the auth middleware is planned.",
+    },
+    {
+      name: "Auth (pages)",
+      description:
+        "The login page. The pages keep the token in an httpOnly cookie. **Log out** is the " +
+        "header's button on every page: a form that posts the `logoutAction` Server Action " +
+        "(`app/login/actions.ts`), deletes the cookie and goes to `/` with \"You are logged out.\"",
+    },
     {
       name: "Users (pages)",
       description:
@@ -317,9 +382,11 @@ export const openApiSpec = {
     {
       name: "API Job Postings",
       description:
-        "JSON API for job postings. Job postings have no owner: create one with POST /api/jobs, " +
-        "list them with GET /api/jobs, and read, update or delete one with /api/jobs/{id}. Users " +
-        "and job postings are linked only through applications (see API Applications).",
+        "JSON API for job postings. Everyone can list them (GET /api/jobs) and read one " +
+        "(GET /api/jobs/{id}). A logged-in user posts one with POST /api/jobs (they become its " +
+        "owner, `createdBy`) — or POST /api/users/{id}/jobs for themselves (an admin: for anyone). " +
+        "Only the owner or an admin may change or delete it; a posting with no owner (`createdBy` " +
+        "left out: posted before owners existed, or the owner was deleted) only an admin.",
     },
     {
       name: "API Applications",
@@ -520,6 +587,9 @@ export const openApiSpec = {
         tags: ["API Users"],
         operationId: "deleteUser",
         summary: "Delete a user",
+        description:
+          "An admin can't delete **their own** account (403), and **the last admin can never be removed** " +
+          "(409). The user's applications are deleted with them; their job postings stay, with no owner.",
         responses: {
           200: {
             description: "User deleted",
@@ -537,6 +607,265 @@ export const openApiSpec = {
             },
           },
           404: notFound,
+          409: jsonError("The last admin can't be removed."),
+          500: serverError,
+          503: serviceUnavailable,
+        },
+      },
+    },
+    "/api/register": {
+      post: {
+        tags: ["API Register"],
+        operationId: "register",
+        summary: "Sign up (create an account)",
+        description:
+          "Public: no login needed. Send JSON or form-data. `name`, `email`, `password` and " +
+          "`confirmPassword` are required; `graduationYear`, `department` and `city` are optional. " +
+          "The email is trimmed and stored in lower case; the password is stored only as a salted " +
+          "bcrypt hash. **The new user is always a graduate:** any `role`, `id` or `password_hash` " +
+          "in the body is ignored. The answer never contains the password or its hash. Every " +
+          "broken field is listed at once in the 400 `validation failed` answer.",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/RegisterInput" },
+              example: {
+                name: "Elif Koç",
+                email: "elif.koc@example.com",
+                password: "secret-pass1",
+                confirmPassword: "secret-pass1",
+                graduationYear: 2024,
+                department: "Management Information Systems",
+                city: "Istanbul",
+              },
+            },
+            "multipart/form-data": { schema: { $ref: "#/components/schemas/RegisterInput" } },
+          },
+        },
+        responses: {
+          201: userResponse("Account created: the new user (never the password or its hash)", {
+            id: 12,
+            name: "Elif Koç",
+            email: "elif.koc@example.com",
+            department: "Management Information Systems",
+            graduationYear: 2024,
+            city: "Istanbul",
+          }),
+          400: {
+            description:
+              "Invalid data: every broken field with its message (`validation failed`), or a body " +
+              "that isn't JSON / form-data (`{ \"error\": \"Request body must be JSON or form-data\" }`)",
+            content: {
+              "application/json": {
+                schema: {
+                  oneOf: [
+                    { $ref: "#/components/schemas/ValidationFailed" },
+                    { $ref: "#/components/schemas/Error" },
+                  ],
+                },
+                examples: {
+                  "Several fields broken": {
+                    value: {
+                      error: "validation failed",
+                      fields: {
+                        name: "Enter your name (2 to 100 characters).",
+                        email: "Enter a valid email address, like name@example.com.",
+                        password: "Use at least 8 characters, with at least one letter and one number.",
+                        confirmPassword: "The passwords don't match.",
+                      },
+                    },
+                  },
+                  "Body is not JSON or form-data": {
+                    value: { error: "Request body must be JSON or form-data" },
+                  },
+                },
+              },
+            },
+          },
+          409: jsonError("An account with this email already exists."),
+          500: serverError,
+          503: serviceUnavailable,
+        },
+      },
+    },
+    "/api/login": {
+      post: {
+        tags: ["API Auth"],
+        operationId: "login",
+        summary: "Log in (get a token)",
+        description:
+          "Public. Send JSON `{ email, password }`. The email is trimmed and matched without case. " +
+          "**Every failed login gets the same 401** — an unknown email, a wrong password and an " +
+          "account with no password yet — so the answer never tells which emails exist. The token " +
+          "is a JWT (HS256) whose payload holds only `sub` (the user id), `role`, `iat` and `exp` " +
+          "(1 day).",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/LoginInput" },
+              example: { email: "ayse.yilmaz1@ogr.iu.edu.tr", password: "your-dev-password1" },
+            },
+          },
+        },
+        responses: {
+          200: {
+            description: "Logged in: the token",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Token" },
+                example: { token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiZ3JhZHVhdGUiLCJzdWIiOiIxIn0.signature" },
+              },
+            },
+          },
+          400: {
+            description: "A missing email or password, or a body that isn't JSON",
+            content: {
+              "application/json": {
+                schema: {
+                  oneOf: [
+                    { $ref: "#/components/schemas/ValidationFailed" },
+                    { $ref: "#/components/schemas/Error" },
+                  ],
+                },
+                examples: {
+                  "Missing field": {
+                    value: { error: "validation failed", fields: { password: "Enter your password." } },
+                  },
+                  "Body is not JSON": { value: { error: "Request body must be JSON" } },
+                },
+              },
+            },
+          },
+          401: {
+            description: "Unknown email, wrong password or no password yet — always this one answer",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Unauthorized" },
+                example: { error: "invalid email or password" },
+              },
+            },
+          },
+          500: serverError,
+          503: serviceUnavailable,
+        },
+      },
+    },
+    "/api/me": {
+      get: {
+        tags: ["API Auth"],
+        operationId: "me",
+        summary: "The logged-in user",
+        description:
+          "Needs `Authorization: Bearer <token>` (the **Authorize** button). Returns the user the " +
+          "token belongs to; the `role` is read from the **database**, not from the token, so a role " +
+          "change shows at once.",
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: {
+            description: "The logged-in user",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Me" },
+                example: { id: 1, name: "Ayşe Yılmaz", role: "graduate" },
+              },
+            },
+          },
+          401: {
+            description: "No token, a broken or expired token, or the user was deleted",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Unauthorized" },
+                example: { error: "login required" },
+              },
+            },
+          },
+          500: serverError,
+          503: serviceUnavailable,
+        },
+      },
+      patch: {
+        tags: ["API Me"],
+        operationId: "updateMyProfile",
+        summary: "Change your profile",
+        description:
+          "Always YOUR account (the token) — never another user's. Only the fields sent: `name` " +
+          "(2–100 characters), `department`, `city` (at most 100), `graduationYear` (1950 to next year; " +
+          "empty clears it). Your `email` (it is how you log in), `role`, password and any `id` in the body " +
+          "are ignored.",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/ProfilePatch" },
+              example: { department: "Management Information Systems", city: "Istanbul", graduationYear: 2024 },
+            },
+          },
+        },
+        responses: {
+          200: userResponse("Your updated profile", { id: 3, name: "Elif Koç", email: "elif.koc@example.com", department: "Management Information Systems", graduationYear: 2024, city: "Istanbul" }),
+          400: FIELDS_400_PROFILE,
+          500: serverError,
+          503: serviceUnavailable,
+        },
+      },
+    },
+    "/api/me/password": {
+      put: {
+        tags: ["API Me"],
+        operationId: "changeMyPassword",
+        summary: "Change your password",
+        description:
+          "Always YOUR account (the token). The current password must be right; the new one follows the " +
+          "sign-up rules (at least 8 characters with a letter and a number) and is typed twice. Tokens " +
+          "that already exist stay valid until they expire.",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/PasswordChange" },
+              example: { currentPassword: "old-pass123", newPassword: "new-pass456", confirmPassword: "new-pass456" },
+            },
+          },
+        },
+        responses: {
+          204: { description: "Password changed (no body)" },
+          400: FIELDS_400_PASSWORD,
+          500: serverError,
+          503: serviceUnavailable,
+        },
+      },
+    },
+    "/api/me/applications": {
+      get: {
+        tags: ["API Me"],
+        operationId: "myApplications",
+        summary: "Your applications",
+        description: "Always YOUR applications (the token), each with its job posting, newest first. No id in the URL.",
+        responses: {
+          200: {
+            description: "Your applications (an empty array if none)",
+            content: { "application/json": { schema: { type: "array", items: { $ref: "#/components/schemas/Application" } } } },
+          },
+          500: serverError,
+          503: serviceUnavailable,
+        },
+      },
+    },
+    "/api/me/jobs": {
+      get: {
+        tags: ["API Me"],
+        operationId: "myJobPostings",
+        summary: "The job postings you own",
+        description:
+          "Always YOUR postings (the token), each with `applicationCount` and its `applicants` (as the " +
+          "owner you may see them — question 47).",
+        responses: {
+          200: {
+            description: "Your postings (an empty array if none)",
+            content: { "application/json": { schema: { type: "array", items: { $ref: "#/components/schemas/JobPosting" } } } },
+          },
           500: serverError,
           503: serviceUnavailable,
         },
@@ -637,6 +966,212 @@ export const openApiSpec = {
           SERVER_ACTION_NOTE +
           "**To update users from Postman or scripts, use `PUT` or `PATCH /api/users/{id}`.**",
         responses: serverActionResponses,
+      },
+    },
+    "/admin": {
+      get: {
+        tags: ["Admin (pages)"],
+        operationId: "adminOverviewPage",
+        summary: "Admin overview (HTML)",
+        description:
+          "Admins only (a guest → /login?next=/admin, a graduate → the 403 page). " +
+          "The counts (people, admins, graduates, job postings, applications by status, announcements) and the newest items.",
+        responses: {
+          200: htmlResponse("HTML page"),
+          307: { description: "A guest: redirected to /login?next=/admin" },
+          403: htmlResponse("A logged-in user who isn't an admin: the 403 page"),
+        },
+      },
+    },
+    "/admin/users": {
+      get: {
+        tags: ["Admin (pages)"],
+        operationId: "adminUsersPage",
+        summary: "Admin: users (HTML)",
+        description:
+          "Admins only (a guest → /login?next=/admin/users, a graduate → the 403 page). " +
+          "The users table with search by name or email (`?q=`), the role form, Edit and Delete. Its forms (change role, delete) are Server Actions: an admin can't remove their own admin role or delete themselves, and the last admin can never be removed.",
+        parameters: [
+          { name: "q", in: "query", required: false, description: "Search by name or email", schema: { type: "string" } },
+        ],
+        responses: {
+          200: htmlResponse("HTML page"),
+          307: { description: "A guest: redirected to /login?next=/admin/users" },
+          403: htmlResponse("A logged-in user who isn't an admin: the 403 page"),
+        },
+      },
+    },
+    "/admin/jobs": {
+      get: {
+        tags: ["Admin (pages)"],
+        operationId: "adminJobsPage",
+        summary: "Admin: job postings (HTML)",
+        description:
+          "Admins only (a guest → /login?next=/admin/jobs, a graduate → the 403 page). " +
+          "The job postings table with the owner (or No owner) and the applications count; set or change the owner, Edit, Delete (Server Actions).",
+        responses: {
+          200: htmlResponse("HTML page"),
+          307: { description: "A guest: redirected to /login?next=/admin/jobs" },
+          403: htmlResponse("A logged-in user who isn't an admin: the 403 page"),
+        },
+      },
+    },
+    "/admin/applications": {
+      get: {
+        tags: ["Admin (pages)"],
+        operationId: "adminApplicationsPage",
+        summary: "Admin: applications (HTML)",
+        description:
+          "Admins only (a guest → /login?next=/admin/applications, a graduate → the 403 page). " +
+          "Every application (applicant, job, status, date); change the status, Remove (Server Actions).",
+        responses: {
+          200: htmlResponse("HTML page"),
+          307: { description: "A guest: redirected to /login?next=/admin/applications" },
+          403: htmlResponse("A logged-in user who isn't an admin: the 403 page"),
+        },
+      },
+    },
+    "/admin/announcements": {
+      get: {
+        tags: ["Admin (pages)"],
+        operationId: "adminAnnouncementsPage",
+        summary: "Admin: announcements (HTML)",
+        description:
+          "Admins only (a guest → /login?next=/admin/announcements, a graduate → the 403 page). " +
+          "The announcements table with Edit and Delete; Post an announcement opens the announcement form.",
+        responses: {
+          200: htmlResponse("HTML page"),
+          307: { description: "A guest: redirected to /login?next=/admin/announcements" },
+          403: htmlResponse("A logged-in user who isn't an admin: the 403 page"),
+        },
+      },
+    },
+    "/me": {
+      get: {
+        tags: ["Me (pages)"],
+        operationId: "myProfilePage",
+        summary: "My profile (HTML)",
+        description: "Logged in only (a guest → /login?next=/me); always YOUR data. Your details, an Edit button and the Change password form (a Server Action: the current password must be right).",
+        responses: {
+          200: htmlResponse("HTML page"),
+          307: { description: "A guest: redirected to /login?next=/me" },
+        },
+      },
+    },
+    "/me/edit": {
+      get: {
+        tags: ["Me (pages)"],
+        operationId: "editMyProfilePage",
+        summary: "Edit my profile (HTML)",
+        description: "Logged in only (a guest → /login?next=/me/edit); always YOUR data. Name, department, city, graduation year (not the email, not the role). Its form is a Server Action.",
+        responses: {
+          200: htmlResponse("HTML page"),
+          307: { description: "A guest: redirected to /login?next=/me/edit" },
+        },
+      },
+    },
+    "/me/applications": {
+      get: {
+        tags: ["Me (pages)"],
+        operationId: "myApplicationsPage",
+        summary: "My applications (HTML)",
+        description: "Logged in only (a guest → /login?next=/me/applications); always YOUR data. Each job posting you applied to, its status and date, and Withdraw (a Server Action, asks first).",
+        responses: {
+          200: htmlResponse("HTML page"),
+          307: { description: "A guest: redirected to /login?next=/me/applications" },
+        },
+      },
+    },
+    "/me/jobs": {
+      get: {
+        tags: ["Me (pages)"],
+        operationId: "myJobPostingsPage",
+        summary: "My job postings (HTML)",
+        description: "Logged in only (a guest → /login?next=/me/jobs); always YOUR data. The postings you own, their applications count, Edit, Delete and their applicants with the status form (the owner may accept or reject).",
+        responses: {
+          200: htmlResponse("HTML page"),
+          307: { description: "A guest: redirected to /login?next=/me/jobs" },
+        },
+      },
+    },
+    "/login": {
+      get: {
+        tags: ["Auth (pages)"],
+        operationId: "loginPage",
+        summary: "Log in page (HTML, public)",
+        description:
+          "Renders the login form: email, password and one **Log in** button, with a link to " +
+          "`/register`. `?next=/some/path` says where to go after logging in; only a path on this " +
+          "site (starting with a single `/`) is used, anything else goes to `/`.",
+        parameters: [
+          {
+            name: "next",
+            in: "query",
+            required: false,
+            description: "Where to go after logging in, e.g. `/jobs`",
+            schema: { type: "string", example: "/jobs" },
+          },
+        ],
+        responses: {
+          200: htmlResponse("HTML page with the login form"),
+        },
+      },
+      post: {
+        tags: ["Auth (pages)"],
+        operationId: "loginFormAction",
+        summary: "Log in from the /login form (Server Action, browser only)",
+        description:
+          "Submitting the **Log in** form sends the request to this URL. Next.js runs `loginAction` " +
+          "(`app/login/actions.ts`) → `AuthController.login` → the User Model's `verifyLogin`. On " +
+          "success it sets the login cookie (`auth_token`: httpOnly, SameSite=Lax, Secure in " +
+          "production, path `/`, 1 day) and redirects to the safe `next` path or `/` (a 303 when the " +
+          "form was sent without JavaScript). A failed login shows \"The email or password is not " +
+          "correct.\" and keeps the email, never the password.\n\n" +
+          SERVER_ACTION_NOTE +
+          "**To log in from Postman or scripts, use `POST /api/login`.**",
+        responses: serverActionResponses,
+      },
+    },
+    "/register": {
+      get: {
+        tags: ["Register (pages)"],
+        operationId: "registerPage",
+        summary: "Create an account page (HTML, public)",
+        description:
+          "Renders the sign-up form: name, email, password, confirm password (required), graduation " +
+          "year, department and city (optional), and one **Create account** button.",
+        responses: {
+          200: htmlResponse("HTML page with the \"Create an account\" form"),
+        },
+      },
+      post: {
+        tags: ["Register (pages)"],
+        operationId: "registerFormAction",
+        summary: "Sign up from the /register form (Server Action, browser only)",
+        description:
+          "Submitting the **Create account** form sends the request to this URL. Next.js runs " +
+          "`registerAction` (`app/register/actions.ts`) → `RegisterController.register` → the User " +
+          "Model's `registerUser` (the same rules as `POST /api/register`). Each error is shown " +
+          "next to its field; the form keeps what was typed except the two passwords, which come " +
+          "back empty. A taken email shows \"An account with this email already exists.\" next to " +
+          "the email field. On success the browser goes to `/register/done` (a 303 redirect when " +
+          "the form was sent without JavaScript).\n\n" +
+          SERVER_ACTION_NOTE +
+          "**To sign up from Postman or scripts, use `POST /api/register`.**",
+        responses: serverActionResponses,
+      },
+    },
+    "/register/done": {
+      get: {
+        tags: ["Register (pages)"],
+        operationId: "registerDonePage",
+        summary: "Account created page (HTML, public)",
+        description:
+          "Where the sign-up form goes after success: \"Your account is ready. You can log in " +
+          "now.\", with a **Log in** button to `/login`.",
+        responses: {
+          200: htmlResponse("HTML confirmation page"),
+        },
       },
     },
     "/api/announcements": {
@@ -943,7 +1478,7 @@ export const openApiSpec = {
         description:
           "Creates a job posting from the body (JSON or form-data). Only `title` and `company` are " +
           "read; any other field in the body (an id, a user id, timestamps, …) is ignored, because " +
-          "the database assigns the `id` and timestamps and a posting has **no owner**. `title` is trimmed and " +
+          "the database assigns the `id` and timestamps, and **the owner (`createdBy`) is the logged-in user**. `title` is trimmed and " +
           "required (1–200 characters); `company` is optional, trimmed, at most 200 characters " +
           "(empty → no company).",
         requestBody: jobPostingBody("JobPostingInput", { title: "Junior Developer", company: "Acme" }),
@@ -1039,43 +1574,46 @@ export const openApiSpec = {
       post: {
         tags: ["API Applications"],
         operationId: "createApplication",
-        summary: "Apply to a job posting",
+        summary: "Apply to a job posting (yourself)",
         description:
-          "User `userId` applies to job posting `{id}`. Body (JSON or form-data): `userId` " +
-          "(required) and `status` (optional, `pending` if left out). **The job posting comes only " +
-          "from the URL:** a `jobPostingId` in the body is ignored, and so are `id`, `createdAt` and " +
-          "`updatedAt`. A user can apply to the same posting only once (**409** the second time).",
-        requestBody: applicationBody("ApplicationInput", { userId: 3 }),
+          "The logged-in graduate applies to job posting `{id}`. **Self:** the applicant is always " +
+          "the logged-in user — a `userId` in the body is ignored — and a new application is always " +
+          "`pending` (a `status` in the body is ignored too). No body is needed. **The job posting " +
+          "comes only from the URL.** A user can apply to the same posting only once (**409** the " +
+          "second time).",
         responses: {
           201: applicationResponse("Application created", exampleApplication),
           400: badRequest({
-            "userId missing": '"userId" is required',
-            "userId is not a whole number": 'User id "abc" is not a valid number',
             "posting id in the URL is not a whole number": 'Job posting id "abc" is not a valid number',
-            "status not allowed": BAD_STATUS,
+          }),
+          404: notFoundResponse(
+            "The job posting in the URL doesn't exist (answered by the 404 guard before the controller runs)",
+            "No job posting with id 999",
+          ),
+          409: alreadyApplied,
+          500: serverError,
+          503: serviceUnavailable,
+        },
+      },
+    },
+    "/api/users/{id}/jobs": {
+      parameters: [idParam],
+      post: {
+        tags: ["API Job Postings"],
+        operationId: "createJobPostingForUser",
+        summary: "Create a job posting owned by user {id}",
+        description:
+          "The same body and rules as `POST /api/jobs`, but the owner (`createdBy`) is user `{id}`. " +
+          "Only for yourself (`{id}` = you) — an admin may post for any existing user. Any " +
+          "`createdBy` or `userId` in the body is ignored.",
+        requestBody: jobPostingBody("JobPostingInput", { title: "Junior Developer", company: "Acme" }),
+        responses: {
+          201: jobPostingResponse("Job posting created, owned by user {id}", exampleJobPosting),
+          400: badRequest({
+            "title missing": '"title" is required',
             "body is not JSON or form-data": BAD_BODY,
           }),
-          404: {
-            description:
-              "The job posting in the URL doesn't exist (answered by the 404 guard before the " +
-              "controller runs), or the user in the body doesn't exist",
-            content: {
-              "application/json": {
-                schema: { $ref: "#/components/schemas/NotFound" },
-                examples: {
-                  job_posting_not_found: {
-                    summary: "job posting not found",
-                    value: { error: "not found", reason: "No job posting with id 999" },
-                  },
-                  user_not_found: {
-                    summary: "user in the body not found",
-                    value: { error: "not found", reason: "No user with id 99999" },
-                  },
-                },
-              },
-            },
-          },
-          409: alreadyApplied,
+          404: notFoundResponse("The user in the URL doesn't exist (the 404 guard)", "No user with id 99999"),
           500: serverError,
           503: serviceUnavailable,
         },
@@ -1187,11 +1725,109 @@ export const openApiSpec = {
           email: { type: "string", example: "ayman@example.com" },
           age: { type: "integer", minimum: 0, example: 22 },
           department: { type: "string", example: "MIS" },
+          graduationYear: { type: "integer", minimum: 1950, example: 2024 },
         },
         additionalProperties: { type: "string" },
         description:
-          "`email`, `age` (an integer) and `department` are included when they have a value; any " +
-          "other (dynamic) fields, stored in the `extra` jsonb column, are included as strings.",
+          "`email`, `age` (an integer), `department` and `graduationYear` (an integer, set at " +
+          "sign-up) are included when they have a value; any other (dynamic) fields, stored in the " +
+          "`extra` jsonb column, are included as strings. **Never** included: the password hash, " +
+          "and (for now) the role.",
+      },
+      RegisterInput: {
+        type: "object",
+        required: ["name", "email", "password", "confirmPassword"],
+        properties: {
+          name: { type: "string", minLength: 2, maxLength: 100, example: "Elif Koç", description: "Trimmed; 2 to 100 characters" },
+          email: { type: "string", format: "email", maxLength: 254, example: "elif.koc@example.com", description: "Trimmed and stored in lower case; one account per email" },
+          password: { type: "string", format: "password", minLength: 8, example: "secret-pass1", description: "At least 8 characters with a letter and a number, at most 72 bytes. Stored only as a bcrypt hash" },
+          confirmPassword: { type: "string", format: "password", example: "secret-pass1", description: "Must be the same as password" },
+          graduationYear: { type: "integer", minimum: 1950, example: 2024, description: "Optional; from 1950 to next year. Form-data sends it as text, e.g. \"2024\"" },
+          department: { type: "string", maxLength: 100, example: "Management Information Systems" },
+          city: { type: "string", maxLength: 100, example: "Istanbul", description: "Stored with the dynamic fields (extra)" },
+        },
+        description:
+          "Any other field (e.g. `role`, `id`, `password_hash`) is ignored: a new user is always a graduate.",
+      },
+      LoginInput: {
+        type: "object",
+        required: ["email", "password"],
+        properties: {
+          email: { type: "string", format: "email", example: "ayse.yilmaz1@ogr.iu.edu.tr" },
+          password: { type: "string", format: "password", example: "your-dev-password1" },
+        },
+      },
+      Token: {
+        type: "object",
+        required: ["token"],
+        properties: {
+          token: {
+            type: "string",
+            description: "A JWT (HS256): header.payload.signature. Payload: sub (user id), role, iat, exp (1 day)",
+          },
+        },
+      },
+      Me: {
+        type: "object",
+        required: ["id", "name", "role"],
+        properties: {
+          id: { type: "integer", example: 1 },
+          name: { type: "string", example: "Ayşe Yılmaz" },
+          role: { type: "string", enum: ["graduate", "admin"], example: "graduate" },
+        },
+      },
+      ProfilePatch: {
+        type: "object",
+        description: "Only the fields sent are changed. email, role, password and id are ignored.",
+        properties: {
+          name: { type: "string", minLength: 2, maxLength: 100, example: "Elif Koç" },
+          department: { type: "string", maxLength: 100, example: "Management Information Systems" },
+          city: { type: "string", maxLength: 100, example: "Istanbul" },
+          graduationYear: { type: "integer", minimum: 1950, example: 2024, description: "Empty (\"\") clears it" },
+        },
+      },
+      PasswordChange: {
+        type: "object",
+        required: ["currentPassword", "newPassword", "confirmPassword"],
+        properties: {
+          currentPassword: { type: "string", format: "password" },
+          newPassword: { type: "string", format: "password", minLength: 8, description: "At least 8 characters with a letter and a number, at most 72 bytes" },
+          confirmPassword: { type: "string", format: "password", description: "The same as newPassword" },
+        },
+      },
+      Forbidden: {
+        type: "object",
+        required: ["error"],
+        description:
+          "The 403 shape: a valid token, but this role or this record may not do it. " +
+          "403 = I know who you are, and the answer is no.",
+        properties: { error: { type: "string", enum: ["not allowed"], example: "not allowed" } },
+      },
+      Unauthorized: {
+        type: "object",
+        required: ["error"],
+        description:
+          "The 401 shapes: `login required` (no token, a broken or expired token, or a deleted user) " +
+          "and `invalid email or password` (a failed `POST /api/login`). 401 = I don't know who you are.",
+        properties: {
+          error: { type: "string", enum: ["login required", "invalid email or password"], example: "login required" },
+        },
+      },
+      ValidationFailed: {
+        type: "object",
+        required: ["error", "fields"],
+        description:
+          "The 400 shape that lists every broken field at once, with a message for each. Used by " +
+          "`POST /api/register`; the other routes still answer `{ \"error\": \"<message>\" }` " +
+          "until the (planned) validation middleware.",
+        properties: {
+          error: { type: "string", enum: ["validation failed"], example: "validation failed" },
+          fields: {
+            type: "object",
+            additionalProperties: { type: "string" },
+            example: { email: "Enter a valid email address, like name@example.com." },
+          },
+        },
       },
       UserInput: {
         type: "object",
@@ -1274,6 +1910,11 @@ export const openApiSpec = {
           id: { type: "integer", example: 1 },
           title: { type: "string", example: "Junior Developer" },
           company: { type: "string", description: "Left out when empty", example: "Acme" },
+          createdBy: {
+            type: "integer",
+            description: "The owner (the user who posted it). Left out when the posting has no owner",
+            example: 3,
+          },
           createdAt: { type: "string", format: "date-time", example: "2026-10-21T09:30:00.000Z" },
           updatedAt: { type: "string", format: "date-time", example: "2026-10-21T09:30:00.000Z" },
         },
@@ -1281,7 +1922,7 @@ export const openApiSpec = {
       JobPostingInput: {
         type: "object",
         required: ["title"],
-        description: "Only title and company are read; job postings have no owner.",
+        description: "Only title and company are read; the owner comes from the login, never from the body.",
         properties: {
           title: { type: "string", minLength: 1, maxLength: 200, example: "Junior Developer" },
           company: { type: "string", maxLength: 200, example: "Acme" },
@@ -1317,17 +1958,6 @@ export const openApiSpec = {
           updatedAt: { type: "string", format: "date-time", example: "2026-10-21T11:00:00.000Z" },
         },
       },
-      ApplicationInput: {
-        type: "object",
-        required: ["userId"],
-        description:
-          "Only userId and status are read; the job posting comes from the URL (a jobPostingId " +
-          "in the body is ignored).",
-        properties: {
-          userId: { type: "integer", minimum: 1, example: 3 },
-          status: { $ref: "#/components/schemas/ApplicationStatus" },
-        },
-      },
       ApplicationStatusPatch: {
         type: "object",
         required: ["status"],
@@ -1345,5 +1975,73 @@ export const openApiSpec = {
         },
       },
     },
+    // The "Authorize" button in Swagger UI: paste the token from POST /api/login
+    securitySchemes: {
+      bearerAuth: {
+        type: "http",
+        scheme: "bearer",
+        bearerFormat: "JWT",
+        description: "The token from `POST /api/login` (valid for 1 day). Paste it without the word Bearer.",
+      },
+    },
   },
 };
+
+// ---- Who may call each operation (ddd.md permissions; lib/auth/permissions.ts) ----------------
+// Kept in ONE table and applied to the spec below: the lock (bearerAuth) and the 401 / 403 answers.
+// It must match the access given to each route in app/api/**/route.ts.
+type Who = "login" | "admin" | "adminNotSelf" | "graduate" | "own" | "owner" | "guestOrAdmin" | "postingOwner";
+const WHO_TEXT: Record<Who, string> = {
+  login: "Any logged-in user.",
+  admin: "Admins only (a graduate gets 403).",
+  adminNotSelf: "Admins only (a graduate gets 403) — and never your own account (403).",
+  graduate: "Graduates only (an admin gets 403, an admin may not apply) — and never to your own job posting (403).",
+  own: "Logged in — only your own record, or an admin (403 otherwise).",
+  owner: "Logged in — only the posting's owner, or an admin (403 otherwise; a posting with no owner: admins only).",
+  guestOrAdmin: "Guests and admins. A logged-in graduate gets 403 (sign up: guests and admins only).",
+  postingOwner: "Logged in — an admin, or the owner of the job posting (403 otherwise; question 47).",
+};
+const WHO: Record<string, Record<string, Who>> = {
+  "/api/users": { get: "login", post: "admin" },
+  "/api/users/{id}": { get: "login", put: "own", patch: "own", delete: "adminNotSelf" },
+  "/api/users/{id}/applications": { get: "own" },
+  "/api/users/{id}/jobs": { post: "own" },
+  "/api/jobs": { post: "login" },
+  "/api/jobs/{id}": { patch: "owner", delete: "owner" },
+  "/api/jobs/{id}/applications": { get: "postingOwner", post: "graduate" },
+  "/api/applications": { get: "login" },
+  "/api/applications/{id}": { get: "own", patch: "postingOwner", delete: "own" },
+  "/api/announcements": { post: "admin" },
+  "/api/announcements/{id}": { put: "admin", patch: "admin", delete: "admin" },
+  "/api/me": { get: "login", patch: "login" },
+  "/api/me/password": { put: "login" },
+  "/api/me/applications": { get: "login" },
+  "/api/me/jobs": { get: "login" },
+  "/api/register": { post: "guestOrAdmin" },
+};
+const loginRequiredResponse = {
+  description: "No valid token: none, broken, expired, or the user was deleted. 401 = I don't know who you are.",
+  content: {
+    "application/json": { schema: { $ref: "#/components/schemas/Unauthorized" }, example: { error: "login required" } },
+  },
+};
+const notAllowedResponse = {
+  description: "A valid token, but this role or record may not do it. 403 = I know who you are, and the answer is no.",
+  content: {
+    "application/json": { schema: { $ref: "#/components/schemas/Forbidden" }, example: { error: "not allowed" } },
+  },
+};
+type Operation = { description?: string; security?: unknown; responses: Record<string, unknown> };
+const paths = openApiSpec.paths as unknown as Record<string, Record<string, Operation>>;
+for (const [path, methods] of Object.entries(WHO)) {
+  for (const [method, who] of Object.entries(methods)) {
+    const operation = paths[path]?.[method];
+    if (!operation) throw new Error(`openapi.ts: no ${method.toUpperCase()} ${path} to mark`);
+    operation.description = `**Who may call it:** ${WHO_TEXT[who]}\n\n${operation.description ?? ""}`;
+    if (who !== "guestOrAdmin") {
+      operation.security = [{ bearerAuth: [] }];
+      operation.responses["401"] ??= loginRequiredResponse;
+    }
+    if (who !== "login") operation.responses["403"] = notAllowedResponse;
+  }
+}
