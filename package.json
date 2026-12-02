@@ -11,12 +11,14 @@
     "migrate:down": "node scripts/migrate.mjs down",
     "seed": "node scripts/seed.mjs",
     "seed:fresh": "node scripts/seed.mjs --fresh",
-    "seed:admin": "node scripts/seed-admin.mjs"
+    "seed:admin": "node scripts/seed-admin.mjs",
+    "mail:test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/mail-test.mjs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",
     "jose": "^6.2.18",
     "next": "16.3.6",
+    "nodemailer": "^10.6.0",
     "pg": "^8.23.1",
     "react": "19.2.8",
     "react-dom": "19.2.8",

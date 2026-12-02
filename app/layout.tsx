@@ -43,7 +43,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
       {/* Colors, fonts and the page background come from the theme tokens in ./globals.css */}
       <body className="min-h-full flex flex-col">
         {/* The menus: one list (lib/navigation.ts), filtered for this viewer by lib/auth/permissions.ts */}
-        <SiteHeader items={menuFor(user, "header")} userName={user?.name} logoutAction={logoutAction} />
+        <SiteHeader items={menuFor(user, "header")} userName={user?.name} userPhotoUrl={user?.photoUrl} logoutAction={logoutAction} />
         {/* A one-time message (e.g. after logging out): shown once, then forgotten (lib/flash.ts) */}
         <FlashMessage message={await readFlash()} clearAction={clearFlashAction} />
         {children}

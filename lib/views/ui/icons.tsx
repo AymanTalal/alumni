@@ -41,6 +41,16 @@ export function UsersIcon(props: IconProps) {
   );
 }
 
+// Mail (an envelope)
+export function MailIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="m3.5 6.5 8.5 6.5 8.5-6.5" />
+    </Icon>
+  );
+}
+
 // Job postings
 export function BriefcaseIcon(props: IconProps) {
   return (

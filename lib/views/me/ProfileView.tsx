@@ -13,7 +13,7 @@ export default function ProfileView({ user, role }: { user: User; role: "graduat
   const city = typeof user.city === "string" && user.city.trim() !== "" ? user.city : undefined;
   return (
     <DetailHeader
-      media={<Avatar name={user.name} size="xl" />}
+      media={<Avatar name={user.name} size="xl" photoUrl={user.photoUrl} />}
       title={user.name}
       subtitle={user.email ? <span className="break-all">{user.email}</span> : "Email: Not given"}
       chips={

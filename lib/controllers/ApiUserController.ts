@@ -14,6 +14,7 @@ import { notAllowed } from "@/lib/http/forbidden";
 import { notFound } from "@/lib/http/notFound";
 import * as UserModel from "@/lib/models/user";
 import type { UserData } from "@/lib/models/user";
+import { forgetPhoto } from "./photos";
 import { AGE_INVALID, NAME_REQUIRED, validateAge, validateName } from "./UserController";
 
 // The second argument Next.js passes to a route handler under app/api/users/[id]/
@@ -121,6 +122,7 @@ const remove = async (request: Request, { params }: IdParams) => {
   const result = await UserModel.deleteUser(numericId);
   if (result === "last-admin") return jsonError("The last admin can't be removed.", 409);
   if (!result) return userNotFound(id);
+  await forgetPhoto(result.photoPublicId); // their photo leaves Cloudinary too
 
   return NextResponse.json({ message: "User deleted", id: numericId });
 };

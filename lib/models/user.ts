@@ -19,6 +19,7 @@ export type User = {
   age?: number;
   department?: string;
   graduationYear?: number;
+  photoUrl?: string; // the profile photo's address (migration 010); missing = initials
   [field: string]: string | number | undefined;
 };
 
@@ -40,19 +41,25 @@ type UserRow = {
   age: number | null;
   department: string | null;
   graduation_year: number | null;
+  photo_url: string | null;
   extra: Record<string, string | number>;
 };
 
-// The columns every query returns (never password_hash; role isn't returned yet — ddd.md question 49)
-const COLUMNS = "id, name, email, age, department, graduation_year, extra";
+// The columns every query returns (never password_hash, never photo_public_id; role isn't returned
+// yet — ddd.md question 49)
+const COLUMNS = "id, name, email, age, department, graduation_year, photo_url, extra";
 
 // Fields that have their own column; every other field goes into the extra jsonb column.
 // graduationYear is set only by registerUser for now: the other create / update functions ignore it.
-const KNOWN_FIELDS = new Set(["id", "name", "email", "age", "department", "graduationYear"]);
+const KNOWN_FIELDS = new Set(["id", "name", "email", "age", "department", "graduationYear", "photoUrl"]);
 
 // Fields that are never stored from a request, not even in extra: the role is always decided by the
 // server, and a password must never be stored as text (only registerUser stores its hash).
-const NEVER_STORED = new Set(["role", "password", "password_hash", "passwordHash", "confirmPassword", "graduation_year"]);
+// The photo is set only by setPhoto (after the bytes were checked and Cloudinary stored it).
+const NEVER_STORED = new Set([
+  "role", "password", "password_hash", "passwordHash", "confirmPassword", "graduation_year",
+  "photoUrl", "photo_url", "photoPublicId", "photo_public_id",
+]);
 
 // Turns a database row into the flat User shape the controllers and views use.
 // Empty (NULL) columns are left out, like fields that were never sent.
@@ -62,9 +69,11 @@ function toUser(row: UserRow): User {
   if (row.age !== null) user.age = row.age;
   if (row.department !== null) user.department = row.department;
   if (row.graduation_year !== null) user.graduationYear = row.graduation_year;
-  // Dynamic fields come after the columns (a column always wins over an extra field of the same name)
+  if (row.photo_url !== null) user.photoUrl = row.photo_url;
+  // Dynamic fields come after the columns (a column always wins over an extra field of the same name;
+  // a known field never comes from extra, so a photo address can only come from photo_url)
   for (const [key, value] of Object.entries(row.extra)) {
-    if (!(key in user)) user[key] = value;
+    if (!(key in user) && !KNOWN_FIELDS.has(key)) user[key] = value;
   }
   return user;
 }
@@ -203,6 +212,17 @@ function checkNewPassword(password: unknown, confirmPassword: unknown, names: { 
   return fields;
 }
 
+// The password rules of sign-up, for a password reset (/reset-password): the messages keyed
+// "password" and "confirmPassword", or {} when both are fine
+export function validateNewPassword(password: unknown, confirmPassword: unknown): Record<string, string> {
+  return checkNewPassword(password, confirmPassword, { password: "password", confirm: "confirmPassword" });
+}
+
+// A salted bcrypt hash of a password that passed the rules (the plain password is never stored)
+export function hashPassword(password: string): Promise<string> {
+  return bcrypt.hash(password, BCRYPT_COST);
+}
+
 // Checks a sign-up and returns the clean values, or every broken field at once.
 // The role, id and password_hash are never read: whatever the input says, a new user is a graduate.
 export function validateRegistration(input: RegisterInput):
@@ -324,8 +344,9 @@ export async function changePassword(id: number, input: RegisterInput): Promise<
 // The roles a user can have (the CHECK on users.role, migration 007). A guest is not stored.
 export type Role = "graduate" | "admin";
 
-// The logged-in user, as GET /api/me and the site header show it (never the hash)
-export type Account = { id: number; name: string; role: Role };
+// The logged-in user, as GET /api/me and the site header show it (never the hash, never the photo's
+// public id; photoUrl only when there is a photo)
+export type Account = { id: number; name: string; role: Role; photoUrl?: string };
 
 // A bcrypt hash (cost 12, like real ones) of a random value nobody knows. When the email is unknown
 // or the user has no password yet, the password is compared with this, so a failed login takes
@@ -336,9 +357,11 @@ const DUMMY_HASH = "$2b$12$OlHUofsdrDW5vrFbmxKTF.9V3QMEJZ.iL1qFJTUhWAA9bUG/30Vtu
 // email, a wrong password and a user with no password (accounts from before migration 007).
 // The email is trimmed and lower-cased (sign-up stores it that way; the lookup uses the unique
 // index on lower(email)). The password is compared as typed and never stored or logged.
-export async function verifyLogin(email: string, password: string): Promise<Account | null> {
-  const [row] = await query<{ id: string; name: string; role: Role; password_hash: string | null }>(
-    `SELECT id, name, role, password_hash
+// `emailVerified` (migration 009) is only told AFTER the password matched, so it says nothing to
+// someone who doesn't know the password.
+export async function verifyLogin(email: string, password: string): Promise<(Account & { emailVerified: boolean }) | null> {
+  const [row] = await query<{ id: string; name: string; role: Role; password_hash: string | null; email_verified_at: Date | null }>(
+    `SELECT id, name, role, password_hash, email_verified_at
        FROM users
       WHERE lower(email) = $1 AND btrim(email) <> ''`,
     [email.trim().toLowerCase()],
@@ -347,18 +370,30 @@ export async function verifyLogin(email: string, password: string): Promise<Acco
   const hash = row?.password_hash ?? null;
   const matches = await bcrypt.compare(password, hash ?? DUMMY_HASH);
   if (!row || hash === null || !matches) return null;
-  return { id: Number(row.id), name: row.name, role: row.role };
+  return { id: Number(row.id), name: row.name, role: row.role, emailVerified: row.email_verified_at !== null };
+}
+
+// The account that uses this email (any letter case), for sending it a link (verify, reset), or
+// undefined. Never the password hash.
+export async function findByEmail(email: string): Promise<{ id: number; name: string; email: string; emailVerified: boolean } | undefined> {
+  const [row] = await query<{ id: string; name: string; email: string; email_verified_at: Date | null }>(
+    `SELECT id, name, email, email_verified_at
+       FROM users
+      WHERE lower(email) = $1 AND btrim(email) <> ''`,
+    [email.trim().toLowerCase()],
+  );
+  return row ? { id: Number(row.id), name: row.name, email: row.email, emailVerified: row.email_verified_at !== null } : undefined;
 }
 
 // The account with this id (its role read from the DATABASE, ddd.md question 43), or undefined if
 // there is none — e.g. the user was deleted after their token was made.
 export async function getAccountById(id: number): Promise<Account | undefined> {
   if (!isValidId(id)) return undefined;
-  const [row] = await query<{ id: string; name: string; role: Role }>(
-    "SELECT id, name, role FROM users WHERE id = $1",
+  const [row] = await query<{ id: string; name: string; role: Role; photo_url: string | null }>(
+    "SELECT id, name, role, photo_url FROM users WHERE id = $1",
     [id],
   );
-  return row ? { id: Number(row.id), name: row.name, role: row.role } : undefined;
+  return row ? { id: Number(row.id), name: row.name, role: row.role, ...(row.photo_url !== null && { photoUrl: row.photo_url }) } : undefined;
 }
 
 // Adds a new user (the database assigns the id) and returns it.
@@ -476,16 +511,17 @@ export async function updateUser(
   return row ? toUser(row) : undefined;
 }
 
-// Removes the user. Returns true if it was deleted, false if no user had this id, or "last-admin":
+// Removes the user. Returns { photoPublicId } if it was deleted (the photo to remove from Cloudinary,
+// or null), false if no user had this id, or "last-admin":
 // THE LAST ADMIN CAN NEVER BE REMOVED (ddd.md, question 48). Checked inside one transaction that locks
 // the admin rows first, so two admins removing each other at the same moment can't both succeed.
-export async function deleteUser(id: number): Promise<boolean | "last-admin"> {
+export async function deleteUser(id: number): Promise<{ photoPublicId: string | null } | false | "last-admin"> {
   if (!isValidId(id)) return false;
   return transaction(async (run) => {
     const admins = await run<{ id: string }>("SELECT id FROM users WHERE role = 'admin' ORDER BY id FOR UPDATE");
-    if (admins.length === 1 && Number(admins[0].id) === id) return "last-admin";
-    const rows = await run("DELETE FROM users WHERE id = $1 RETURNING id", [id]);
-    return rows.length > 0;
+    if (admins.length === 1 && Number(admins[0].id) === id) return "last-admin" as const;
+    const [row] = await run<{ photo_public_id: string | null }>("DELETE FROM users WHERE id = $1 RETURNING photo_public_id", [id]);
+    return row ? { photoPublicId: row.photo_public_id } : false;
   });
 }
 
@@ -498,8 +534,8 @@ export type AdminUser = Account & { email?: string; department?: string; created
 // The search text is a parameter, with % and _ escaped, so it is matched as plain text.
 export async function searchUsers(search?: string): Promise<AdminUser[]> {
   const term = search?.trim() ? `%${search.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
-  const rows = await query<{ id: string; name: string; role: Role; email: string | null; department: string | null; created_at: Date }>(
-    `SELECT id, name, role, email, department, created_at
+  const rows = await query<{ id: string; name: string; role: Role; email: string | null; department: string | null; photo_url: string | null; created_at: Date }>(
+    `SELECT id, name, role, email, department, photo_url, created_at
        FROM users
       WHERE $1::text IS NULL OR name ILIKE $1 OR email ILIKE $1
       ORDER BY created_at DESC, id DESC`,
@@ -511,6 +547,7 @@ export async function searchUsers(search?: string): Promise<AdminUser[]> {
     role: row.role,
     ...(row.email !== null && row.email !== "" && { email: row.email }),
     ...(row.department !== null && row.department !== "" && { department: row.department }),
+    ...(row.photo_url !== null && { photoUrl: row.photo_url }),
     createdAt: row.created_at.toISOString(),
   }));
 }
@@ -541,5 +578,65 @@ export async function setUserRole(id: number, role: unknown): Promise<SetRoleRes
       [id, role],
     );
     return row ? { account: { id: Number(row.id), name: row.name, role: row.role } } : { error: "not-found" as const };
+  });
+}
+
+// ---- Profile photos (migration 010; the photo itself lives at Cloudinary, lib/services/imageService.ts) ----
+// WHO may change a photo (the user themself or an admin) is checked by the controller
+// (lib/auth/permissions.ts, canChangePhoto). The rules about the FILE live here, checked on the server
+// from the file's real bytes — never from its name or the type the browser claims.
+
+export const PHOTO_MAX_BYTES = 2 * 1024 * 1024; // 2 MB
+export const PHOTO_ERROR = "Please choose a JPEG, PNG or WebP image up to 2 MB.";
+
+export type PhotoType = "image/jpeg" | "image/png" | "image/webp";
+
+// The image type told by the file's first bytes ("magic numbers"), or null for anything else:
+//   JPEG  FF D8 FF
+//   PNG   89 50 4E 47 0D 0A 1A 0A
+//   WebP  "RIFF" <4 bytes size> "WEBP"
+function photoTypeOf(bytes: Uint8Array): PhotoType | null {
+  const starts = (offset: number, signature: number[]) => signature.every((byte, index) => bytes[offset + index] === byte);
+  if (bytes.length >= 3 && starts(0, [0xff, 0xd8, 0xff])) return "image/jpeg";
+  if (bytes.length >= 8 && starts(0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return "image/png";
+  if (bytes.length >= 12 && starts(0, [0x52, 0x49, 0x46, 0x46]) && starts(8, [0x57, 0x45, 0x42, 0x50])) return "image/webp";
+  return null;
+}
+
+// Checks an uploaded photo: a non-empty file of at most 2 MB whose bytes are a JPEG, PNG or WebP.
+// → the bytes and their real type, or the one message shown next to the field / in the API's 400.
+export async function checkPhoto(file: unknown): Promise<{ bytes: Uint8Array; type: PhotoType } | { error: string }> {
+  if (!(file instanceof Blob) || file.size === 0 || file.size > PHOTO_MAX_BYTES) return { error: PHOTO_ERROR };
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (bytes.length > PHOTO_MAX_BYTES) return { error: PHOTO_ERROR };
+  const type = photoTypeOf(bytes);
+  return type ? { bytes, type } : { error: PHOTO_ERROR };
+}
+
+// Saves a new photo for the user and returns the OLD photo's public id (to remove it from Cloudinary
+// AFTER the new one is saved), null if there was none, or "not-found" when the user doesn't exist.
+// One transaction with the row locked, so two uploads at the same moment can't both keep the same
+// old photo (each one removes exactly the photo it replaced).
+export async function setPhoto(id: number, photo: { url: string; publicId: string }): Promise<{ oldPublicId: string | null } | "not-found"> {
+  if (!isValidId(id)) return "not-found";
+  return transaction(async (run) => {
+    const [row] = await run<{ photo_public_id: string | null }>("SELECT photo_public_id FROM users WHERE id = $1 FOR UPDATE", [id]);
+    if (!row) return "not-found" as const;
+    await run("UPDATE users SET photo_url = $2, photo_public_id = $3, updated_at = now() WHERE id = $1", [id, photo.url, photo.publicId]);
+    return { oldPublicId: row.photo_public_id };
+  });
+}
+
+// Removes the user's photo (back to initials) and returns its public id (to remove it from
+// Cloudinary), null if there was no photo, or "not-found" when the user doesn't exist.
+export async function clearPhoto(id: number): Promise<{ oldPublicId: string | null } | "not-found"> {
+  if (!isValidId(id)) return "not-found";
+  return transaction(async (run) => {
+    const [row] = await run<{ photo_public_id: string | null }>("SELECT photo_public_id FROM users WHERE id = $1 FOR UPDATE", [id]);
+    if (!row) return "not-found" as const;
+    if (row.photo_public_id !== null) {
+      await run("UPDATE users SET photo_url = NULL, photo_public_id = NULL, updated_at = now() WHERE id = $1", [id]);
+    }
+    return { oldPublicId: row.photo_public_id };
   });
 }

@@ -7,9 +7,13 @@
 import { NextResponse } from "next/server";
 import { requestUser } from "@/lib/auth/requestUser";
 import { signToken } from "@/lib/auth/token";
+import { CAPTCHA_FIELD, ipOf } from "@/lib/captcha";
+import { captchaFailed } from "@/lib/http/captchaFailed";
+import { emailNotVerified } from "@/lib/http/forbidden";
 import { invalidLogin, loginRequired } from "@/lib/http/unauthorized";
 import { validationFailed } from "@/lib/http/validationFailed";
 import * as UserModel from "@/lib/models/user";
+import { verify } from "@/lib/services/captchaService";
 
 const NOT_JSON = "Request body must be JSON";
 
@@ -17,7 +21,9 @@ const NOT_JSON = "Request body must be JSON";
 //   200 { token }                                — a JWT, valid for 1 day
 //   400 { error: "validation failed", fields }   — a missing (or non-text) email or password
 //   400 { error: "Request body must be JSON" }
+//   400 { error: "captcha failed" }              — captcha configured, and captchaToken missing or refused
 //   401 { error: "invalid email or password" }   — the same for every failed login
+//   403 { error: "email not verified" }          — ONLY after the password was right (migration 009)
 export const login = async (request: Request) => {
   let body: unknown;
   try {
@@ -29,6 +35,9 @@ export const login = async (request: Request) => {
     return NextResponse.json({ error: NOT_JSON }, { status: 400 });
   }
 
+  // The bot check (Cloudflare Turnstile) before the password is looked at
+  if (!(await verify((body as Record<string, unknown>)[CAPTCHA_FIELD], ipOf(request))).ok) return captchaFailed();
+
   const { email, password } = body as { email?: unknown; password?: unknown };
   const fields: Record<string, string> = {};
   if (typeof email !== "string" || email.trim() === "") fields.email = "Enter your email address.";
@@ -37,6 +46,7 @@ export const login = async (request: Request) => {
 
   const account = await UserModel.verifyLogin(email as string, password as string);
   if (!account) return invalidLogin();
+  if (!account.emailVerified) return emailNotVerified();
 
   return NextResponse.json({ token: await signToken(account) });
 };

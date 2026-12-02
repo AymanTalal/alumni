@@ -6,7 +6,7 @@
 
 ## 🎯 Purpose
 
-This document describes the data the app works with, the rules the code enforces, and how it is stored in PostgreSQL. The app first kept everything in memory, so — as [🧪 The Forgetting Test](README.md#-the-forgetting-test) showed — all data disappeared whenever the server restarted or the Docker container was removed. This design prepared the move to a real database, and it is now **implemented**: the tables are created by the migrations in `migrations/`, and the Models in `lib/models/` read and write them with **plain, parameterized SQL** through `lib/db.ts` (the `pg` driver, no ORM). The data now survives restarts and `docker compose down`.
+This document describes the data the app works with, the rules the code enforces, and how it is stored in PostgreSQL. The app first kept everything in memory, so — as [🧪 The Forgetting Test](docs/database.md#-the-forgetting-test) showed — all data disappeared whenever the server restarted or the Docker container was removed. This design prepared the move to a real database, and it is now **implemented**: the tables are created by the migrations in `migrations/`, and the Models in `lib/models/` read and write them with **plain, parameterized SQL** through `lib/db.ts` (the `pg` driver, no ORM). The data now survives restarts and `docker compose down`.
 
 The next table, **`job_postings`**, was **designed here first** ("design first, then the code") and is **created by migration `003_create_job_postings`**, with its **Model and rules in `lib/models/jobPosting.ts`**, a **JSON API**, and **pages** at `/jobs` (✅ implemented).
 
@@ -29,6 +29,7 @@ All four current entities — **User**, **Announcement**, **JobPosting** and **A
 | `email` | `string` | Optional | Email address. Stored as sent — no format check on the server (the page form uses `type="email"`, which is only checked by the browser) |
 | `age` | `number` | Optional | Age as a **whole number** (stored in an `integer` column). Sent as text in form-data (e.g. `"22"`) and checked by the controllers |
 | `department` | `string` | Optional | Department, e.g. `"MIS"` |
+| `photoUrl` | `string` | Optional | ✅ **Since migration 010.** The profile photo's address at Cloudinary (`photo_url`). Set only by the photo routes and `/me/edit` (never from a create / edit body, never a dynamic field); left out when there is no photo. Its public id (`photo_public_id`) is **never returned** |
 | `graduationYear` | `number` | Optional | ✅ **Since migration 007.** The year the person graduated (or will), from 1950 to next year (the `graduation_year` column). Set at **sign-up**; the other create / edit routes and forms don't change it yet. Left out when empty |
 | *any other key* | `string` | Optional | **Dynamic fields** — see below |
 
@@ -357,6 +358,30 @@ Built from `app/admin/` (the pages and `actions.ts`), `lib/controllers/AdminCont
 - **`password_hash` is never returned** — not by `GET /api/users`, `GET /api/users/{id}`, `GET /api/me`, the login answer or any page. The Model keeps it out of its normal column list (`COLUMNS`); only one login-only function reads it.
 - **Logs:** the existing rule still holds — request bodies, headers and cookies are never logged, so neither the password nor the token ever reaches the terminal or `logs/error.log`.
 
+### Email verification and password reset (implemented)
+
+> ✅ **Implemented (Week 11, task 5)** — "Prove your email": sign up → `sendMail` → inbox → `/verify-email?token=…` → log in. Migration **`009_add_email_verification`**; tokens in `lib/auth/emailTokens.ts` (the one place), SQL in `lib/models/emailToken.ts`, the emails in `lib/controllers/accountEmails.ts` (through the mail service only). Pages and API: [docs/auth.md](docs/auth.md#email-verification-and-password-reset).
+
+- **`users.email_verified_at`** (`timestamptz`, nullable): `NULL` = not verified. Every user that existed before 009 was set to `now()`; the seed and `seed:admin` create verified users, so nobody is locked out. A sign-up starts unverified.
+- **`email_tokens`** — one row per emailed link ([table below](#email_tokens-implemented-migration-009)). The token is **32 random bytes** (base64url), exists **only in the link**, and only its **SHA-256 hash** is stored (a copy of the table can't verify or reset anyone; SHA-256 rather than bcrypt because the token is long and random, and a lookup by hash must be exact).
+- **Lifetimes:** verify **24 hours**, reset **1 hour**. **One use** (`used_at`). A new token of the same purpose **deletes** the user's older unused ones (an old link then says "not valid"; a used one says "already used").
+- **Checking and using** a token happens in **one transaction** with `SELECT … FOR UPDATE`, so two clicks can't both use it. Verify sets `email_verified_at` (the first date is kept). Reset stores the new bcrypt hash, uses the token, deletes the user's other unused reset tokens and marks the email verified (the link proves the person reads that inbox).
+- **Login:** an unverified email can't log in — checked **only after the password matched** (`verifyLogin` returns `emailVerified`), so the answer tells nothing to someone without the password: page "Please verify your email first." + **Send the link again**; API **403** `{ "error": "email not verified" }`.
+- **When the mail server is down:** the sign-up is **still saved**; `/register/done` says "We saved your account, but we couldn't send the link." with **Send the link again**; `POST /api/register` answers **201** with `emailSent: false`.
+- **Forgot password** always answers "If an account exists for this email, we sent a link." — the same for every email. **Resend** answers the same for unknown and verified emails; it says "We couldn't send the link…" only when an unverified account exists and the mail server failed.
+- **Limits:** resend and forgot at most **3 per email per 15 minutes** (in memory, `lib/auth/rateLimit.ts`; it resets on restart and each app instance counts on its own) → a friendly message / API **429**.
+- **Never returned or logged:** a token, a password, or (in our own log lines) a full email address.
+
+### Profile photos (implemented)
+
+> ✅ **Implemented (Week 11, the image service)** — "photo in, address out". Migration **`010_add_user_photos`**; the service `lib/services/imageService.ts` (the only code that talks to Cloudinary, [docs/services.md](docs/services.md#profile-photos-cloudinary-implemented-week-11)); the steps in `lib/controllers/photos.ts`; the file rules in the User Model (`checkPhoto`, `setPhoto`, `clearPhoto`).
+
+- **`users.photo_url`** (the photo's `https://res.cloudinary.com/…` address, returned as `photoUrl`) and **`users.photo_public_id`** (Cloudinary's name for it, needed to remove it; **never returned**). Both set together, both cleared together (`CHECK`). `NULL` = no photo → the avatar shows the initials.
+- **The file** (checked on the server, never trusting the browser): only **JPEG, PNG or WebP**, told by the file's **real first bytes** (not its name or the type the browser sends); at most **2 MB**; not empty. Anything else: "Please choose a JPEG, PNG or WebP image up to 2 MB."
+- **Who:** the user themself or an admin (`canChangePhoto`); anyone else **403**.
+- **Replace:** a new photo is uploaded, then saved (one transaction, the row locked), and **only then** the old one is removed from Cloudinary. If saving fails, the old photo stays. Remove photo clears both columns, then removes the file. Deleting a user removes their photo too.
+- **Stored at Cloudinary** in the folder `iu-alumni/avatars`, cut to a **400×400** square around the face while uploading (so only the small square is kept).
+
 ### Auth middleware (implemented)
 
 > ✅ **Implemented (Week 10, task 4)** in **`lib/middleware/auth.ts`** — the bouncer: it checks the card **before** the route. Written once, and used by every API route through the lines in `lib/middleware/index.ts`, and — with the same functions — by the pages and Server Actions.
@@ -585,7 +610,7 @@ erDiagram
 
 ## 🐘 Database design (PostgreSQL) — implemented
 
-> **Status: implemented.** These tables are **created by the plain SQL migrations in `migrations/`** (`001_create_users`, `002_create_announcements`, then `003`–`005` for job postings and applications, and `007_add_user_roles_and_passwords` for the users' role, password and graduation year — `006` is reserved for the planned job posting details), which run automatically with `docker compose up` (see [🧱 Migrations](README.md#-migrations)), and **the app uses them**: the Models in `lib/models/` read and write them with plain, parameterized SQL through `lib/db.ts` (the `pg` driver — **no ORM**, confirmed by the professor). The PostgreSQL service is the `db` service in `docker-compose.yml` (`postgres:17-alpine`, with the `pgdata` volume).
+> **Status: implemented.** These tables are **created by the plain SQL migrations in `migrations/`** (`001_create_users`, `002_create_announcements`, then `003`–`005` for job postings and applications, and `007_add_user_roles_and_passwords` for the users' role, password and graduation year — `006` is reserved for the planned job posting details), which run automatically with `docker compose up` (see [🧱 Migrations](docs/database.md#-migrations)), and **the app uses them**: the Models in `lib/models/` read and write them with plain, parameterized SQL through `lib/db.ts` (the `pg` driver — **no ORM**, confirmed by the professor). The PostgreSQL service is the `db` service in `docker-compose.yml` (`postgres:17-alpine`, with the `pgdata` volume).
 >
 > The choices made along the way are listed in [Decisions and open questions](#-decisions-and-open-questions). Any change to these tables is made with a new migration.
 >
@@ -635,6 +660,22 @@ erDiagram
 - **Any other existing user** has `password_hash = NULL` and can't log in until a password is set. **Still open (question 40):** how they get one — the recommendation is an admin "set password" action. (`npm run seed:admin` can set the password of the admin's own account; changing your password on `/me` needs the current one, so it doesn't help these users.)
 
 **Password rules** (✅ implemented in the Model, [sign-up rules](#user-sign-up--rules-implemented)): required at sign-up; at least **8** characters with a letter and a number, at most **72 bytes** (bcrypt only reads the first 72 bytes); stored only as a hash.
+
+### `email_tokens` (implemented, migration 009)
+
+| Column | SQL type | Constraints | Note |
+|---|---|---|---|
+| `id` | `bigint` | `PRIMARY KEY`, `GENERATED ALWAYS AS IDENTITY` | |
+| `user_id` | `bigint` | `NOT NULL`, → `users.id` `ON DELETE CASCADE`; index `email_tokens_user_id_idx` | Deleting a user deletes their tokens |
+| `purpose` | `text` | `NOT NULL`, `CHECK (purpose IN ('verify_email', 'reset_password'))` | |
+| `token_hash` | `text` | `NOT NULL`, `UNIQUE`, `CHECK` 64 lowercase hex characters | SHA-256 of the token; **the token itself is never stored** |
+| `expires_at` | `timestamptz` | `NOT NULL` | `created_at` + 24 h (verify) or 1 h (reset) |
+| `used_at` | `timestamptz` | nullable | Set when the link is used (one use) |
+| `created_at` | `timestamptz` | `NOT NULL`, `DEFAULT now()` | |
+
+**Also on `users` (migration 009):** `email_verified_at` (`timestamptz`, nullable; `NULL` = not verified yet).
+
+**Also on `users` (migration 010, [profile photos](#profile-photos-implemented)):** `photo_url` (`text`, nullable, `CHECK` starts with `https://`; returned as `photoUrl`) and `photo_public_id` (`text`, nullable; **never returned**); `CHECK` (`users_photo_both_or_neither_check`) both set or both `NULL`.
 
 ### `announcements`
 
@@ -766,7 +807,7 @@ Its **`down` file** drops the five new columns (their `CHECK` constraints go wit
 
 The trade-off is that application history disappears with the user or the posting. If keeping that history matters later, a better tool than `RESTRICT` would be to **close** postings instead of deleting them (e.g. a status on `job_postings`) — an open question below.
 
-**Sample data.** Development sample data comes from the **factories** in `scripts/factories/` and the **seed** script `scripts/seed.mjs` (see [🌱 Factories and Seeding](README.md#-factories-and-seeding)), which inserts 10 users, 8 announcements and 10 job postings with parameterized SQL (applications are not seeded). The factories follow the table rules: every user has a non-blank `name`, a **unique `email`** (it contains the user's number; the table enforces it since migration 007), an `age` between 22 and 45 (`>= 0`), a `department`, an `extra` object (some users get a `city`), two out of three a `graduation_year` (2012–2025), the role `graduate` and the bcrypt hash of `SEED_USER_PASSWORD` (no admin is seeded); every announcement has a non-blank `title` and `content`, a free-text `author` (sometimes empty, since it's optional — Option A), and fixed `created_at` / `updated_at` dates one day apart; every job posting has a realistic `title` (e.g. "Junior Data Analyst") and `company` (e.g. "Trendyol") that pass the JobPosting Model's rules (non-blank, trimmed, at most 200 characters), no owner, and fixed dates one day apart. A normal seed checks users + announcements together and job postings on their own (each group is seeded only if empty); `--fresh` runs `TRUNCATE users, announcements, job_postings RESTART IDENTITY CASCADE`, which also empties `applications`. Values are picked in order, not randomly, so every seed gives the same data.
+**Sample data.** Development sample data comes from the **factories** in `scripts/factories/` and the **seed** script `scripts/seed.mjs` (see [🌱 Factories and Seeding](docs/database.md#-factories-and-seeding)), which inserts 10 users, 8 announcements and 10 job postings with parameterized SQL (applications are not seeded). The factories follow the table rules: every user has a non-blank `name`, a **unique `email`** (it contains the user's number; the table enforces it since migration 007), an `age` between 22 and 45 (`>= 0`), a `department`, an `extra` object (some users get a `city`), two out of three a `graduation_year` (2012–2025), the role `graduate` and the bcrypt hash of `SEED_USER_PASSWORD` (no admin is seeded); every announcement has a non-blank `title` and `content`, a free-text `author` (sometimes empty, since it's optional — Option A), and fixed `created_at` / `updated_at` dates one day apart; every job posting has a realistic `title` (e.g. "Junior Data Analyst") and `company` (e.g. "Trendyol") that pass the JobPosting Model's rules (non-blank, trimmed, at most 200 characters), no owner, and fixed dates one day apart. A normal seed checks users + announcements together and job postings on their own (each group is seeded only if empty); `--fresh` runs `TRUNCATE users, announcements, job_postings RESTART IDENTITY CASCADE`, which also empties `applications`. Values are picked in order, not randomly, so every seed gives the same data.
 
 **`updated_at`.** No table has a trigger: the Models set `updated_at = now()` in their `UPDATE` queries (implemented for all four tables).
 
@@ -862,7 +903,7 @@ The guard only looks up ids that are whole numbers above 0; for anything else (`
 
 ## 🔧 Changes needed in the code
 
-> **Status:** the **migration** (✅ `004_drop_job_postings_user_id`) and the **job-posting code changes** (✅) are **done** and verified against the Docker database. The `applications` table is **created** too (✅ migration `005_create_applications`). Its **Model** (✅ `lib/models/application.ts`) and **JSON API** (✅ `ApiApplicationController`, nested and direct routes) are done too. The **pages** are done too (✅ `/jobs`, `/jobs/new`, `/jobs/{id}` with its Applications section, `/jobs/{id}/edit`, the Applications section on `/users/{id}`, and `/applications`), with one shared design in the university colors (see [🎨 Design and theme](README.md#-design-and-theme)). What's left is the include, an applications factory and seed, and the **planned Week 7 job posting fields and rules** ([below](#planned-job-posting-fields-and-rules)) with the validation middleware (later steps).
+> **Status:** the **migration** (✅ `004_drop_job_postings_user_id`) and the **job-posting code changes** (✅) are **done** and verified against the Docker database. The `applications` table is **created** too (✅ migration `005_create_applications`). Its **Model** (✅ `lib/models/application.ts`) and **JSON API** (✅ `ApiApplicationController`, nested and direct routes) are done too. The **pages** are done too (✅ `/jobs`, `/jobs/new`, `/jobs/{id}` with its Applications section, `/jobs/{id}/edit`, the Applications section on `/users/{id}`, and `/applications`), with one shared design in the university colors (see [🎨 Design and theme](docs/design.md)). What's left is the include, an applications factory and seed, and the **planned Week 7 job posting fields and rules** ([below](#planned-job-posting-fields-and-rules)) with the validation middleware (later steps).
 
 | Where | What depends on the owner today | Change needed |
 |---|---|---|

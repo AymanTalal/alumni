@@ -42,6 +42,8 @@ export const canSeeUsers = (viewer: Viewer) => viewer !== null;
 export const canSignUp = (viewer: Viewer) => viewer === null || isAdmin(viewer);
 export const canAddUser = (viewer: Viewer) => isAdmin(viewer);
 export const canEditUser = (viewer: Viewer, userId: number) => isAdmin(viewer) || isSelf(viewer, userId);
+// A profile photo: the user themself, or an admin (upload, replace or remove)
+export const canChangePhoto = (viewer: Viewer, userId: number) => isAdmin(viewer) || isSelf(viewer, userId);
 // An admin, but never themselves (so an admin can't lock themselves out by mistake)
 export const canDeleteUser = (viewer: Viewer, userId: number) => isAdmin(viewer) && !isSelf(viewer, userId);
 // An admin; but an admin can't take away their OWN admin role

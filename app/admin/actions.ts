@@ -1,11 +1,15 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import * as AdminController from "@/lib/controllers/AdminController";
 import * as AnnouncementController from "@/lib/controllers/AnnouncementController";
 import * as ApplicationController from "@/lib/controllers/ApplicationController";
 import * as JobPostingController from "@/lib/controllers/JobPostingController";
+import * as MailTestController from "@/lib/controllers/MailTestController";
+import { removePhoto } from "@/lib/controllers/photos";
 import * as UserController from "@/lib/controllers/UserController";
+import { setFlash } from "@/lib/flash";
 import { requireAdmin } from "@/lib/middleware/auth";
 
 // Server Actions of the admin panel (/admin/...). Every action checks the ADMIN ROLE ITSELF first
@@ -41,6 +45,16 @@ export async function deleteUserAction(userId: number): Promise<AdminFormState> 
   refresh();
   revalidatePath("/users");
   return {};
+}
+
+// Remove a user's profile photo (back to initials; the photo is removed from Cloudinary too).
+// Admins only — requireAdmin here, and canChangePhoto again in lib/controllers/photos.ts.
+export async function removeUserPhotoAction(userId: number): Promise<AdminFormState> {
+  const viewer = await requireAdmin("/admin/users");
+  const result = await removePhoto(viewer, userId);
+  if ("error" in result) return { error: result.error === "not-found" ? "This user no longer exists." : "You can't change this photo." };
+  revalidatePath("/", "layout");
+  return { message: "Photo removed." };
 }
 
 // Job postings: set or change the owner ("" = no owner)
@@ -91,4 +105,20 @@ export async function deleteAnnouncementAction(announcementId: number): Promise<
   refresh();
   revalidatePath("/announcements");
   return {};
+}
+
+// Mail: send the test email (the same one as npm run mail:test) through the mail service. A wrong
+// address or the limit (5 per 10 minutes) stays on the form; the result of a real attempt is a
+// one-time flash message on a fresh /admin/mail (so the status card is read again too).
+export type MailTestFormState = { fields?: { to: string }; error?: string; to?: string };
+
+export async function sendTestEmailAction(_state: MailTestFormState, formData: FormData): Promise<MailTestFormState> {
+  const viewer = await requireAdmin("/admin/mail");
+  const to = text(formData, "to");
+  const result = await MailTestController.sendTest(viewer, to);
+  if ("fields" in result) return { fields: result.fields, to };
+  if ("error" in result) return { error: result.error, to };
+  if (result.sent) await setFlash("mail-sent", result.to);
+  else await setFlash("mail-failed", result.reason);
+  redirect("/admin/mail");
 }

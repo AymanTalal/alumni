@@ -63,7 +63,7 @@ export default function JobApplicationsView({ applications, canRemove, statuses,
               <Tr key={application.id}>
                 <Td className="min-w-52">
                   <div className="flex items-center gap-3">
-                    <Avatar name={application.user.name} size="sm" />
+                    <Avatar name={application.user.name} size="sm" photoUrl={application.user.photoUrl} />
                     <div className="min-w-0">
                       <TextLink href={`/users/${application.user.id}`}>{application.user.name}</TextLink>
                       <div className="text-muted">

@@ -3,6 +3,7 @@ import { UserIcon } from "@/lib/views/ui/icons";
 import PageBand from "@/lib/views/ui/PageBand";
 import PageContainer from "@/lib/views/ui/PageContainer";
 import Panel from "@/lib/views/ui/Panel";
+import { resendVerificationAction } from "../verify-email/actions";
 import { loginAction } from "./actions";
 
 // Route: "/login"  (file: app/login/page.tsx) — public
@@ -31,7 +32,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
       }
     >
       <Panel title="Your account" icon={<UserIcon />}>
-        <LoginForm action={loginAction} next={typeof next === "string" ? next : undefined} />
+        <LoginForm action={loginAction} resendAction={resendVerificationAction} next={typeof next === "string" ? next : undefined} />
       </Panel>
     </PageContainer>
   );

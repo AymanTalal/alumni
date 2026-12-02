@@ -8,11 +8,12 @@ import { Input } from "../ui/Field";
 import { RowActions, Table, TableBody, TableHead, Td, Th, Tr } from "../ui/Table";
 import TextLink from "../ui/TextLink";
 import DeleteUserButton, { type DeleteUserState } from "../users/DeleteUserButton";
+import RemovePhotoButton from "./RemovePhotoButton";
 import RoleForm from "./RoleForm";
 
 // View: the admin panel's users table (/admin/users): a search by name or email (a plain GET form,
 // so the search is in the address: /admin/users?q=…), then one row per person — name and email, the
-// role (the RoleForm), when they joined, and Edit / Delete. Your own row is marked "You": trying to
+// role (the RoleForm), when they joined, and Edit / Remove photo (only with a photo) / Delete. Your own row is marked "You": trying to
 // remove your own admin role or delete yourself is refused by the server with a clear message (the
 // button is not the rule — the Server Action and lib/auth/permissions.ts are).
 // Markup only: the page passes the users and the Server Actions.
@@ -24,9 +25,10 @@ type Props = {
   viewerId: number;
   changeRoleAction: (userId: number, state: State, formData: FormData) => Promise<State>;
   deleteAction: (userId: number, state: DeleteUserState, formData: FormData) => Promise<DeleteUserState>;
+  removePhotoAction: (userId: number) => Promise<State>;
 };
 
-export default function AdminUsersView({ users, search, viewerId, changeRoleAction, deleteAction }: Props) {
+export default function AdminUsersView({ users, search, viewerId, changeRoleAction, deleteAction, removePhotoAction }: Props) {
   return (
     <div className="flex flex-col gap-5">
       <form method="get" action="/admin/users" role="search" className="flex flex-wrap items-center gap-2">
@@ -60,7 +62,7 @@ export default function AdminUsersView({ users, search, viewerId, changeRoleActi
                 <Tr key={user.id}>
                   <Td className="min-w-56">
                     <div className="flex items-center gap-3">
-                      <Avatar name={user.name} size="sm" />
+                      <Avatar name={user.name} size="sm" photoUrl={user.photoUrl} />
                       <div className="min-w-0">
                         <TextLink href={`/users/${user.id}`}>{user.name}</TextLink>
                         {isYou && <span className="ml-2"><Badge tone="primary">You</Badge></span>}
@@ -77,6 +79,7 @@ export default function AdminUsersView({ users, search, viewerId, changeRoleActi
                       <ButtonLink href={`/users/${user.id}/edit`} variant="secondary" size="sm">
                         Edit
                       </ButtonLink>
+                      {user.photoUrl && <RemovePhotoButton userId={user.id} userName={user.name} action={removePhotoAction} />}
                       <DeleteUserButton userId={user.id} userName={user.name} action={deleteAction} />
                     </RowActions>
                   </Td>

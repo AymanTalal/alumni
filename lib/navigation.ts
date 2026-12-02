@@ -130,4 +130,5 @@ export const ADMIN_TABS: Tab[] = [
   { href: "/admin/jobs", label: "Job postings" },
   { href: "/admin/applications", label: "Applications" },
   { href: "/admin/announcements", label: "Announcements" },
+  { href: "/admin/mail", label: "Mail" },
 ];

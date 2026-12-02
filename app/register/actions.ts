@@ -2,8 +2,11 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import { CAPTCHA_FIELD, captchaMessage, requestIp } from "@/lib/captcha";
 import * as RegisterController from "@/lib/controllers/RegisterController";
 import { currentViewer } from "@/lib/middleware/auth";
+import { setRegisterNotice } from "@/lib/registerNotice";
+import { verify } from "@/lib/services/captchaService";
 import type { RegisterFormState } from "@/lib/views/register/RegisterForm";
 
 // Server Action for the sign-up form on /register. No data logic here: it reads the form, calls
@@ -29,6 +32,11 @@ export async function registerAction(
     city: text(formData, "city"),
   };
 
+  // The bot check first (Cloudflare Turnstile, through the captcha service): "the browser shows the
+  // box, the server decides". A failed check keeps the typed fields — never the passwords.
+  const captcha = await verify(formData.get(CAPTCHA_FIELD), await requestIp());
+  if (!captcha.ok) return { error: captchaMessage(captcha.reason), values };
+
   // Sign up is for guests (and admins): the controller checks who is logged in, if anyone
   const result = await RegisterController.register(await currentViewer(), {
     ...values,
@@ -40,8 +48,10 @@ export async function registerAction(
   if ("error" in result) return { error: result.error, values };
 
   // Success: the new person shows up in the directory and on the homepage. Then go to the
-  // confirmation page (there is no /login page yet). A Server Action's redirect answers 303 when
-  // the form was sent without JavaScript, so the browser follows it with a GET.
+  // confirmation page, which says whether the verification email went out (a short-lived cookie,
+  // lib/registerNotice.ts). A Server Action's redirect answers 303 when the form was sent without
+  // JavaScript, so the browser follows it with a GET.
+  await setRegisterNotice({ email: result.email, sent: result.emailSent });
   revalidatePath("/users");
   revalidatePath("/");
   redirect("/register/done");

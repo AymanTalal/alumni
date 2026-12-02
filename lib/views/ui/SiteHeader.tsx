@@ -13,10 +13,11 @@ import NavLinks from "./NavLinks";
 type Props = {
   items: MenuItem[]; // this viewer's header menu (lib/navigation.ts, menuFor(viewer, "header"))
   userName?: string; // the logged-in user's name, for "My profile"
+  userPhotoUrl?: string; // and their photo for the avatar (initials without one)
   logoutAction: () => Promise<void>;
 };
 
-export default function SiteHeader({ items, userName, logoutAction }: Props) {
+export default function SiteHeader({ items, userName, userPhotoUrl, logoutAction }: Props) {
   // relative z-30: the header (and its account menu) paints above the page's raised cards (z-10)
   return (
     <header className="relative z-30 border-b border-border bg-surface/90 backdrop-blur">
@@ -35,7 +36,7 @@ export default function SiteHeader({ items, userName, logoutAction }: Props) {
             <span className="block text-xs text-muted">İstanbul Üniversitesi</span>
           </span>
         </Link>
-        <NavLinks items={items} userName={userName} logoutAction={logoutAction} />
+        <NavLinks items={items} userName={userName} userPhotoUrl={userPhotoUrl} logoutAction={logoutAction} />
       </div>
     </header>
   );

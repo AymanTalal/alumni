@@ -1,3 +1,18 @@
+# Read only what you need
+
+Read only the docs you need for the task: `README.md` for the overview, then the one `docs/` file for the area you change. Do not read every doc.
+
+| You change… | Read, and update in the same commit |
+|---|---|
+| An API route (`app/api/`) or a page route | `docs/api.md` + `lib/openapi.ts` |
+| Layers, folders, controllers, views | `docs/architecture.md` |
+| Roles, permissions, login, tokens, menus, `/me`, `/admin` | `docs/auth.md` (+ `ddd.md`) |
+| Middleware, error shapes, logs, 404 / 500 pages, redirects (`proxy.ts`) | `docs/middleware.md` |
+| A service (`lib/services/`, mail) | `docs/services.md` |
+| A migration, model, table, column, factory, seed, validation rule | `ddd.md` + `docs/database.md` (a new migration also gets a row in its Migrations table) |
+| Colors, tokens, shared UI | `BRAND.md` / `DESIGN.md` / `docs/design.md` |
+| A command or env variable | `README.md` (Run from zero, Commands, Environment variables) |
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 # This is NOT the Next.js you know
@@ -8,25 +23,11 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
-# API routes
+# Rules
 
-Before adding or changing any API route under `app/api/`, read the "📘 API Documentation" section in `README.md`. Every API route change must be reflected in the Swagger/OpenAPI spec at `lib/openapi.ts` in the same commit.
-
-The same applies to page routes (`app/users/`, `app/announcements/` and any new page route): when a page route is added, renamed or removed, update `lib/openapi.ts` and the route tables in `README.md` in the same commit.
-
-# Data layer
-
-Whenever a change touches the data layer — migrations, models (`lib/models/`), tables or columns, factories, the seed, relationships, or validation rules — update `ddd.md` in the same piece of work, along with the matching parts of `README.md`. Every new migration must also be reflected in the "🧱 Migrations" section of `README.md`.
-
-# Middleware and errors (JSON API)
-
-The design is described in the "🧩 Middleware" section of `README.md`; the error shapes are in "Error shapes of the JSON API" in `ddd.md`. Every API request goes through: logger → error handler → 404 guard → controller → model.
-
-- Every handler exported from an `app/api/**/route.ts` must be wrapped in `withApiMiddleware(...)` (routes without an id) or `withExistingResource("<resource>")(...)` (routes with an `[id]`), both from `lib/middleware/index.ts`. Never export a bare handler.
-- A new middleware is added to the lines in `lib/middleware/index.ts` (with `chain`), not to the route files. Keep the logger first and the error handler second.
-- Every JSON 404 uses `notFound(reason)` from `lib/http/notFound.ts`: `{ "error": "not found", "reason": "…" }`. Every 5xx uses `internalError()` / `serviceUnavailable()` from `lib/http/serverError.ts`. Don't build these bodies by hand.
-- Controllers and Models do not catch unexpected errors (no `try/catch` around database calls, no log-and-rethrow): they let them go to `withErrorHandler`, which answers 503 / 500, logs the stack once and writes `logs/error.log`. Expected outcomes (validation, invalid id, not found, already applied) are returned as results, not thrown.
-- Never put an error message, stack trace, SQL, table or constraint name, or file path in a response body. Never log request bodies, headers, cookies or query values.
-- Page requests are handled by `proxy.ts` (log line + 308 redirects, rules in `lib/routing/pageRedirect.ts`). It must never match `/api`, `/_next` or files in `public/`. Unknown page URLs show the 404 page (`app/not-found.tsx`); never redirect them to the home page.
-- `logs/` is never committed: only `logs/.gitkeep` is tracked (`.gitignore`), and `logs` stays in `.dockerignore`.
-- Planned, not implemented yet: the job posting rules in `ddd.md` ("Job posting rules (planned)") and the validation middleware (400 `{ "error": "validation failed", "fields": { … } }`). Keep them marked "planned" in the docs until they are built.
+- Every handler exported from `app/api/**/route.ts` is wrapped in `withApiMiddleware(...)` or `withExistingResource("<resource>")(...)` from `lib/middleware/index.ts`; never export a bare handler. Add a new middleware in that file with `chain` (logger first, error handler second), not in route files.
+- JSON errors use the helpers in `lib/http/` (`notFound`, `internalError`, `serviceUnavailable`); never hand-build them, and never put an error message, stack, SQL, table or file path in a response body or log request bodies, headers, cookies or query values.
+- Controllers and Models don't catch unexpected errors; `withErrorHandler` does.
+- `proxy.ts` must never match `/api`, `/_next` or files in `public/`; unknown page URLs show the 404 page, never a redirect home. `logs/` is never committed (only `logs/.gitkeep`).
+- "Planned" items (job posting rules, validation middleware) stay marked "planned" in the docs until built.
+- The full middleware rules are in `docs/middleware.md#rules`; error shapes in `docs/api.md#error-shapes` and `ddd.md`.

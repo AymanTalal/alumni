@@ -271,7 +271,7 @@ export async function getApplicationsByUserId(
 // each joined with its user or its job posting, with the same id checks and "not found" results.
 
 // An application together with its applicant (for a job posting's page)
-export type ApplicationWithUser = Application & { user: { id: number; name: string; email?: string } };
+export type ApplicationWithUser = Application & { user: { id: number; name: string; email?: string; photoUrl?: string } };
 
 // An application together with the job posting applied to (for a user's page)
 export type ApplicationWithJobPosting = Application & {
@@ -293,8 +293,8 @@ export async function getApplicationsWithUsersByJobPostingId(
   const posting = await query("SELECT 1 FROM job_postings WHERE id = $1", [postingId]);
   if (posting.length === 0) return jobPostingNotFound(jobPostingId);
 
-  const rows = await query<ApplicationRow & { user_name: string; user_email: string | null }>(
-    `SELECT ${JOINED_COLUMNS}, u.name AS user_name, u.email AS user_email
+  const rows = await query<ApplicationRow & { user_name: string; user_email: string | null; user_photo_url: string | null }>(
+    `SELECT ${JOINED_COLUMNS}, u.name AS user_name, u.email AS user_email, u.photo_url AS user_photo_url
      FROM applications a
      JOIN users u ON u.id = a.user_id
      WHERE a.job_posting_id = $1
@@ -308,6 +308,7 @@ export async function getApplicationsWithUsersByJobPostingId(
         id: Number(row.user_id),
         name: row.user_name,
         ...(row.user_email !== null && { email: row.user_email }),
+        ...(row.user_photo_url !== null && { photoUrl: row.user_photo_url }),
       },
     })),
   };
@@ -348,8 +349,8 @@ export async function getApplicationsWithJobPostingsByUserId(
 // newest first — for "My job postings" (/me/jobs: an owner sees their postings' applicants).
 // Read-only; who may see them is decided by the controller (lib/auth/permissions.ts).
 export async function getApplicationsToPostingsOf(ownerId: number): Promise<ApplicationWithUser[]> {
-  const rows = await query<ApplicationRow & { user_name: string; user_email: string | null }>(
-    `SELECT ${JOINED_COLUMNS}, u.name AS user_name, u.email AS user_email
+  const rows = await query<ApplicationRow & { user_name: string; user_email: string | null; user_photo_url: string | null }>(
+    `SELECT ${JOINED_COLUMNS}, u.name AS user_name, u.email AS user_email, u.photo_url AS user_photo_url
      FROM applications a
      JOIN users u ON u.id = a.user_id
      JOIN job_postings j ON j.id = a.job_posting_id
@@ -359,7 +360,7 @@ export async function getApplicationsToPostingsOf(ownerId: number): Promise<Appl
   );
   return rows.map((row) => ({
     ...toApplication(row),
-    user: { id: Number(row.user_id), name: row.user_name, ...(row.user_email !== null && { email: row.user_email }) },
+    user: { id: Number(row.user_id), name: row.user_name, ...(row.user_email !== null && { email: row.user_email }), ...(row.user_photo_url !== null && { photoUrl: row.user_photo_url }) },
   }));
 }
 
@@ -377,11 +378,12 @@ export async function getAllApplicationsWithDetails(onlyUserId?: number): Promis
     ApplicationRow & {
       user_name: string;
       user_email: string | null;
+      user_photo_url: string | null;
       job_title: string;
       job_company: string | null;
     }
   >(
-    `SELECT ${JOINED_COLUMNS}, u.name AS user_name, u.email AS user_email,
+    `SELECT ${JOINED_COLUMNS}, u.name AS user_name, u.email AS user_email, u.photo_url AS user_photo_url,
             j.title AS job_title, j.company AS job_company
      FROM applications a
      JOIN users u ON u.id = a.user_id
@@ -397,6 +399,7 @@ export async function getAllApplicationsWithDetails(onlyUserId?: number): Promis
         id: Number(row.user_id),
         name: row.user_name,
         ...(row.user_email !== null && { email: row.user_email }),
+        ...(row.user_photo_url !== null && { photoUrl: row.user_photo_url }),
       },
       jobPosting: {
         id: Number(row.job_posting_id),

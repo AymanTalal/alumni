@@ -3,6 +3,7 @@
 import { useActionState } from "react";
 import type { RegisterFieldErrors } from "@/lib/models/user";
 import { Button, ButtonLink } from "../ui/Button";
+import CaptchaBox from "../ui/CaptchaBox";
 import { Field, FormMessage, Input } from "../ui/Field";
 
 // View: the sign-up form on /register (DESIGN.md §5). Markup and styling only, no data logic:
@@ -71,6 +72,8 @@ export default function RegisterForm({ action, maxYear }: Props) {
       <Field label="City" hint="Optional." error={errors.city}>
         <Input name="city" defaultValue={state.values?.city} autoComplete="address-level2" />
       </Field>
+
+      <CaptchaBox resetSignal={state} />
 
       <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" disabled={pending}>

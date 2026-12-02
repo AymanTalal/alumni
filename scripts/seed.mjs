@@ -33,14 +33,15 @@ const JOB_POSTING_COUNT = 10;
 const BCRYPT_COST = 12;
 
 // Inserts the users and returns their new ids. Each user gets their own salted hash of the seed
-// password (or no password if SEED_USER_PASSWORD isn't set), and the role "graduate".
+// password (or no password if SEED_USER_PASSWORD isn't set), the role "graduate", and a verified
+// email (sample addresses can't receive the verification link; migration 009).
 async function insertUsers(client, users, seedPassword) {
   const ids = [];
   for (const user of users) {
     const passwordHash = seedPassword ? await bcrypt.hash(seedPassword, BCRYPT_COST) : null;
     const { rows } = await client.query(
-      "INSERT INTO users (name, email, age, department, graduation_year, extra, role, password_hash) " +
-        "VALUES ($1, $2, $3, $4, $5, $6, 'graduate', $7) RETURNING id",
+      "INSERT INTO users (name, email, age, department, graduation_year, extra, role, password_hash, email_verified_at) " +
+        "VALUES ($1, $2, $3, $4, $5, $6, 'graduate', $7, now()) RETURNING id",
       [user.name, user.email, user.age, user.department, user.graduationYear, JSON.stringify(user.extra), passwordHash],
     );
     ids.push(rows[0].id);

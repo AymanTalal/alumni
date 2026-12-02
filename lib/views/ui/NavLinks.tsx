@@ -21,6 +21,7 @@ import { buttonClasses } from "./Button";
 type Props = {
   items: MenuItem[]; // this viewer's header items (main and account)
   userName?: string;
+  userPhotoUrl?: string;
   logoutAction: () => Promise<void>;
 };
 
@@ -47,7 +48,7 @@ function MainLinks({ items, currentId, layout }: { items: MenuItem[]; currentId?
   );
 }
 
-export default function NavLinks({ items, userName, logoutAction }: Props) {
+export default function NavLinks({ items, userName, userPhotoUrl, logoutAction }: Props) {
   const pathname = usePathname();
   const currentId = currentItemId(items, pathname);
   const main = items.filter((item) => item.group === "main");
@@ -61,7 +62,7 @@ export default function NavLinks({ items, userName, logoutAction }: Props) {
           <MainLinks items={main} currentId={currentId} layout="row" />
         </nav>
         {/* keyed by the path: a new page closes the account menu */}
-        <AccountMenu key={pathname} items={account} currentId={currentId} userName={userName} logoutAction={logoutAction} layout="bar" />
+        <AccountMenu key={pathname} items={account} currentId={currentId} userName={userName} userPhotoUrl={userPhotoUrl} logoutAction={logoutAction} layout="bar" />
       </div>
 
       {/* A phone: the Menu button; a new page (path) remounts it closed */}
@@ -77,7 +78,7 @@ export default function NavLinks({ items, userName, logoutAction }: Props) {
           <nav aria-label="Main">
             <MainLinks items={main} currentId={currentId} layout="column" />
           </nav>
-          <AccountMenu items={account} currentId={currentId} userName={userName} logoutAction={logoutAction} layout="column" />
+          <AccountMenu items={account} currentId={currentId} userName={userName} userPhotoUrl={userPhotoUrl} logoutAction={logoutAction} layout="column" />
         </div>
       </details>
     </>

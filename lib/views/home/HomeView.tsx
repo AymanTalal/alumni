@@ -44,7 +44,7 @@ function RecentlyJoined({ users }: { users: User[] }) {
           <li key={user.id} className="w-full">
             {/* The shared link card (hover lift, green border, yellow top strip), a bit smaller */}
             <LinkCard href={`/users/${user.id}`} className="flex items-center gap-3 p-3! text-ink shadow-card-hover">
-              <Avatar name={user.name} size="md" />
+              <Avatar name={user.name} size="md" photoUrl={user.photoUrl} />
               <span className="min-w-0">
                 <span className="block truncate font-semibold group-hover:text-primary">{user.name}</span>
                 <span className="block truncate text-sm text-muted">{user.department || "Department: Not given"}</span>

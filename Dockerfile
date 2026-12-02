@@ -13,6 +13,10 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY . .
+# Turnstile's public site key is built into the page's JavaScript (NEXT_PUBLIC_…), so `next build`
+# needs it: docker-compose.yml passes it as a build argument (empty = no captcha box)
+ARG NEXT_PUBLIC_TURNSTILE_SITE_KEY=""
+ENV NEXT_PUBLIC_TURNSTILE_SITE_KEY=$NEXT_PUBLIC_TURNSTILE_SITE_KEY
 RUN npm run build
 
 # ---- 2. Run: production dependencies + the build output only ----

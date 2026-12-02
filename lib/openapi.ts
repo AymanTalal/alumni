@@ -119,6 +119,28 @@ const serviceUnavailable = {
   },
 };
 
+// The email-link answers (verification, forgot / reset password)
+const messageResponse = (description: string, message: string) => ({
+  description,
+  content: { "application/json": { schema: { $ref: "#/components/schemas/Message" }, example: { message } } },
+});
+const validationOrNotJson = {
+  description: "A missing or invalid email (`validation failed`), or a body that isn't JSON",
+  content: {
+    "application/json": {
+      examples: {
+        "Invalid email": { value: { error: "validation failed", fields: { email: "Enter a valid email address, like name@example.com." } } },
+        "Body is not JSON": { value: { error: "Request body must be JSON" } },
+        "Captcha failed (forgot-password, when captcha is configured)": { value: { error: "captcha failed" } },
+      },
+    },
+  },
+};
+const tooManyRequestsResponse = {
+  description: "More than 3 tries for this email in 15 minutes. `Retry-After` says how many seconds to wait.",
+  content: { "application/json": { example: { error: "too many requests", reason: "Try again in 12 minutes." } } },
+};
+
 const NOT_FORM_DATA = "Request body must be form-data";
 const AGE_INVALID = '"age" must be a whole number (0 or more)';
 // Example of a value PostgreSQL itself rejects (e.g. an age larger than an integer column allows)
@@ -291,6 +313,70 @@ const fieldsResponse = (example: Record<string, string>) => ({
 const FIELDS_400_PROFILE = fieldsResponse({ name: "Enter your name (2 to 100 characters)." });
 const FIELDS_400_PASSWORD = fieldsResponse({ currentPassword: "The current password is not correct." });
 
+// The photo routes (/api/me/photo, /api/users/{id}/photo): the same answers
+const photoOperations = (who: "your" | "user {id}'s", tag: string, ids: { post: string; delete: string }) => ({
+  post: {
+    tags: [tag],
+    operationId: ids.post,
+    summary: `Upload ${who} profile photo`,
+    description:
+      "**multipart/form-data**, field `photo`: a **JPEG, PNG or WebP** (checked by the file's real bytes, " +
+      "not its name or type), at most **2 MB**. Stored at Cloudinary as a 400×400 square around the face; " +
+      "a new photo replaces the old one, which is removed from Cloudinary after the new one is saved. " +
+      "The answer holds only `photoUrl` — never Cloudinary's public id.",
+    requestBody: {
+      required: true,
+      content: { "multipart/form-data": { schema: { $ref: "#/components/schemas/PhotoUpload" } } },
+    },
+    responses: {
+      200: {
+        description: "Saved",
+        content: { "application/json": { schema: { $ref: "#/components/schemas/Photo" } } },
+      },
+      400: {
+        description: "Not a JPEG / PNG / WebP, bigger than 2 MB, empty, or not multipart",
+        content: {
+          "application/json": {
+            schema: { oneOf: [{ $ref: "#/components/schemas/ValidationFailed" }, { $ref: "#/components/schemas/Error" }] },
+            examples: {
+              "Wrong file": {
+                value: { error: "validation failed", fields: { photo: "Please choose a JPEG, PNG or WebP image up to 2 MB." } },
+              },
+            },
+          },
+        },
+      },
+      500: serverError,
+      503: {
+        description: "Photo uploads are not configured (no CLOUDINARY_URL), Cloudinary refused or didn't answer in 10 seconds, or the database is down",
+        content: {
+          "application/json": {
+            schema: { $ref: "#/components/schemas/ServerError" },
+            examples: {
+              "Not configured": { value: { error: "service unavailable", reason: "Photo uploads are not configured." } },
+              "Upload failed": { value: { error: "service unavailable", reason: "The photo could not be uploaded. Try again later." } },
+            },
+          },
+        },
+      },
+    },
+  },
+  delete: {
+    tags: [tag],
+    operationId: ids.delete,
+    summary: `Remove ${who} profile photo`,
+    description: "Back to initials; the photo is removed from Cloudinary too. Works even when uploads are not configured.",
+    responses: {
+      200: {
+        description: "Removed (or there was none)",
+        content: { "application/json": { schema: { $ref: "#/components/schemas/Photo" }, example: { photoUrl: null } } },
+      },
+      500: serverError,
+      503: serviceUnavailable,
+    },
+  },
+});
+
 export const openApiSpec = {
   openapi: "3.0.3",
   info: {
@@ -431,17 +517,34 @@ export const openApiSpec = {
       get: {
         tags: ["Health"],
         operationId: "getHealth",
-        summary: "Check that the server is running",
+        summary: "Check that the server is running and the mail server can be reached",
+        description:
+          "Public. Besides the server itself it runs the **mail check** (`checkMail` in " +
+          "`lib/services/mailService.ts`): it opens a connection to the mail server and logs in, " +
+          "but sends nothing. No answer in 5 seconds counts as down. The result is kept for 30 " +
+          "seconds, so asking often doesn't open a mail connection every time. The answer never says " +
+          "why the mail server is down (no host, account or error text); the reason is logged on the " +
+          "server. If the `MAIL_*` keys aren't set there is nothing to check: `mail` is " +
+          '`"not configured"` and the status stays 200.',
         responses: {
           200: {
-            description: "Server is up",
+            description: "Server is up; the mail server answers (`mail: ok`) or isn't set up (`mail: not configured`)",
             content: {
               "application/json": {
-                schema: {
-                  type: "object",
-                  properties: { status: { type: "string" } },
+                schema: { $ref: "#/components/schemas/Health" },
+                examples: {
+                  "Everything ok": { value: { status: "ok", mail: "ok" } },
+                  "No mail keys in .env": { value: { status: "ok", mail: "not configured" } },
                 },
-                example: { status: "ok" },
+              },
+            },
+          },
+          503: {
+            description: "The mail server can't be reached (wrong login, wrong host or port, or no answer in 5 seconds)",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Health" },
+                example: { status: "down", mail: "down" },
               },
             },
           },
@@ -624,7 +727,13 @@ export const openApiSpec = {
           "The email is trimmed and stored in lower case; the password is stored only as a salted " +
           "bcrypt hash. **The new user is always a graduate:** any `role`, `id` or `password_hash` " +
           "in the body is ignored. The answer never contains the password or its hash. Every " +
-          "broken field is listed at once in the 400 `validation failed` answer.",
+          "broken field is listed at once in the 400 `validation failed` answer.\n\n" +
+          "**Email verification:** after the account is saved, a verification email is sent (a link " +
+          "`APP_URL/verify-email?token=…`, valid 24 hours, one use). `emailSent` in the answer says whether " +
+          "it went out; when it is `false` the account is saved anyway — send it again with " +
+          "`POST /api/verify-email/resend`. Logging in needs a verified email.\n\n" +
+          "**Bot check:** when the server has `TURNSTILE_SECRET_KEY`, send `captchaToken` (the Cloudflare Turnstile " +
+          "token); a missing or refused token gets 400 `{ \"error\": \"captcha failed\" }` and nothing is saved.",
         requestBody: {
           required: true,
           content: {
@@ -638,6 +747,7 @@ export const openApiSpec = {
                 graduationYear: 2024,
                 department: "Management Information Systems",
                 city: "Istanbul",
+                captchaToken: "XXXX.DUMMY.TOKEN.XXXX",
               },
             },
             "multipart/form-data": { schema: { $ref: "#/components/schemas/RegisterInput" } },
@@ -651,6 +761,7 @@ export const openApiSpec = {
             department: "Management Information Systems",
             graduationYear: 2024,
             city: "Istanbul",
+            emailSent: true,
           }),
           400: {
             description:
@@ -679,6 +790,7 @@ export const openApiSpec = {
                   "Body is not JSON or form-data": {
                     value: { error: "Request body must be JSON or form-data" },
                   },
+                  "Captcha failed": { value: { error: "captcha failed" } },
                 },
               },
             },
@@ -699,13 +811,15 @@ export const openApiSpec = {
           "**Every failed login gets the same 401** — an unknown email, a wrong password and an " +
           "account with no password yet — so the answer never tells which emails exist. The token " +
           "is a JWT (HS256) whose payload holds only `sub` (the user id), `role`, `iat` and `exp` " +
-          "(1 day).",
+          "(1 day).\n\n**Bot check:** when the server has `TURNSTILE_SECRET_KEY`, send `captchaToken` (the Cloudflare " +
+          "Turnstile token); a missing or refused token gets 400 `{ \"error\": \"captcha failed\" }` before the " +
+          "password is looked at.",
         requestBody: {
           required: true,
           content: {
             "application/json": {
               schema: { $ref: "#/components/schemas/LoginInput" },
-              example: { email: "ayse.yilmaz1@ogr.iu.edu.tr", password: "your-dev-password1" },
+              example: { email: "ayse.yilmaz1@ogr.iu.edu.tr", password: "your-dev-password1", captchaToken: "XXXX.DUMMY.TOKEN.XXXX" },
             },
           },
         },
@@ -734,6 +848,7 @@ export const openApiSpec = {
                     value: { error: "validation failed", fields: { password: "Enter your password." } },
                   },
                   "Body is not JSON": { value: { error: "Request body must be JSON" } },
+                  "Captcha failed": { value: { error: "captcha failed" } },
                 },
               },
             },
@@ -744,6 +859,104 @@ export const openApiSpec = {
               "application/json": {
                 schema: { $ref: "#/components/schemas/Unauthorized" },
                 example: { error: "invalid email or password" },
+              },
+            },
+          },
+          403: {
+            description:
+              "The password is right, but the email isn't verified yet (only told AFTER the password " +
+              "matched). Open the link in the verification email, or ask for a new one with " +
+              "`POST /api/verify-email/resend`.",
+            content: { "application/json": { schema: { $ref: "#/components/schemas/Error" }, example: { error: "email not verified" } } },
+          },
+          500: serverError,
+          503: serviceUnavailable,
+        },
+      },
+    },
+    "/api/verify-email/resend": {
+      post: {
+        tags: ["API Auth"],
+        operationId: "resendVerification",
+        summary: "Send the verification link again",
+        description:
+          "Public. JSON `{ email }`. Sends a new verification link (valid 24 hours; older unused links " +
+          "stop working) to an account whose email isn't verified yet. For an unknown or already " +
+          "verified email the answer is the same 200, so it doesn't tell who has an account. " +
+          "**At most 3 per email per 15 minutes** (in memory). The token is never returned or logged.",
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: { $ref: "#/components/schemas/EmailInput" }, example: { email: "elif.koc@example.com" } } },
+        },
+        responses: {
+          200: messageResponse("Done (the same answer for any email)", "We sent a new link. Check your inbox, and your spam folder too."),
+          400: validationOrNotJson,
+          429: tooManyRequestsResponse,
+          500: serverError,
+          503: {
+            description: "The account needs verifying, but the mail server didn't take the email",
+            content: {
+              "application/json": {
+                example: { error: "email not sent", reason: "We couldn't send the link. Please try again in a few minutes." },
+              },
+            },
+          },
+        },
+      },
+    },
+    "/api/forgot-password": {
+      post: {
+        tags: ["API Auth"],
+        operationId: "forgotPassword",
+        summary: "Ask for a password reset link",
+        description:
+          "Public. JSON `{ email, captchaToken }` (`captchaToken`: the Turnstile token, required when captcha is configured → otherwise 400 `captcha failed`). **Always the same 200 answer**, whether an account uses this email " +
+          "or not. If one does, it gets a link `APP_URL/reset-password?token=…` (valid 1 hour, one use; " +
+          "older unused reset links stop working). **At most 3 per email per 15 minutes** (in memory).",
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: { $ref: "#/components/schemas/ForgotPasswordInput" }, example: { email: "elif.koc@example.com", captchaToken: "XXXX.DUMMY.TOKEN.XXXX" } } },
+        },
+        responses: {
+          200: messageResponse("Always this answer", "If an account exists for this email, we sent a link."),
+          400: validationOrNotJson,
+          429: tooManyRequestsResponse,
+          500: serverError,
+          503: serviceUnavailable,
+        },
+      },
+    },
+    "/api/reset-password": {
+      post: {
+        tags: ["API Auth"],
+        operationId: "resetPassword",
+        summary: "Choose a new password with a reset link",
+        description:
+          "Public. JSON `{ token, password, confirmPassword }` — the token from the reset link. The " +
+          "password follows the sign-up rules. On success the password is changed, the link is used, " +
+          "every other unused reset link of that user is cancelled, and the email counts as verified. " +
+          "A typo in the passwords doesn't use up the link.",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/ResetPasswordInput" },
+              example: { token: "the-token-from-the-link", password: "new-secret-pass2", confirmPassword: "new-secret-pass2" },
+            },
+          },
+        },
+        responses: {
+          200: messageResponse("Password changed", "Your password was changed. You can log in now."),
+          400: {
+            description: "The password rules (`validation failed`), a body that isn't JSON, or a link that doesn't work",
+            content: {
+              "application/json": {
+                examples: {
+                  "Password rules": { value: { error: "validation failed", fields: { confirmPassword: "The passwords don't match." } } },
+                  "Link already used": { value: { error: "invalid token", reason: "already used" } },
+                  "Link expired": { value: { error: "invalid token", reason: "expired" } },
+                  "Link not valid": { value: { error: "invalid token", reason: "not valid" } },
+                },
               },
             },
           },
@@ -836,6 +1049,11 @@ export const openApiSpec = {
           503: serviceUnavailable,
         },
       },
+    },
+    "/api/me/photo": photoOperations("your", "API Me", { post: "uploadMyPhoto", delete: "removeMyPhoto" }),
+    "/api/users/{id}/photo": {
+      parameters: [idParam],
+      ...photoOperations("user {id}'s", "API Users", { post: "uploadUserPhoto", delete: "removeUserPhoto" }),
     },
     "/api/me/applications": {
       get: {
@@ -1046,6 +1264,25 @@ export const openApiSpec = {
         },
       },
     },
+    "/admin/mail": {
+      get: {
+        tags: ["Admin (pages)"],
+        operationId: "adminMailPage",
+        summary: "Admin: mail (HTML)",
+        description:
+          "Admins only (a guest → /login?next=/admin/mail, a graduate → the 403 page). " +
+          "The mail connection (Connected / Not reachable with a short reason / Not configured), the sender " +
+          "address (MAIL_FROM) and the mail host — never the account name, password or a token — and the form " +
+          "\"Send a test email\" (recipient pre-filled with the admin's own email). The form is a Server Action " +
+          "(sendTestEmailAction, browser only) that checks the admin role itself, validates the address, allows " +
+          "at most 5 test emails per admin per 10 minutes, and shows the result as a one-time message.",
+        responses: {
+          200: htmlResponse("HTML page"),
+          307: { description: "A guest: redirected to /login?next=/admin/mail" },
+          403: htmlResponse("A logged-in user who isn't an admin: the 403 page"),
+        },
+      },
+    },
     "/me": {
       get: {
         tags: ["Me (pages)"],
@@ -1100,8 +1337,8 @@ export const openApiSpec = {
         operationId: "loginPage",
         summary: "Log in page (HTML, public)",
         description:
-          "Renders the login form: email, password and one **Log in** button, with a link to " +
-          "`/register`. `?next=/some/path` says where to go after logging in; only a path on this " +
+          "Renders the login form: email, password and one **Log in** button, with links to " +
+          "`/register` and **Forgot your password?** (`/forgot-password`). `?next=/some/path` says where to go after logging in; only a path on this " +
           "site (starting with a single `/`) is used, anything else goes to `/`.",
         parameters: [
           {
@@ -1126,7 +1363,9 @@ export const openApiSpec = {
           "success it sets the login cookie (`auth_token`: httpOnly, SameSite=Lax, Secure in " +
           "production, path `/`, 1 day) and redirects to the safe `next` path or `/` (a 303 when the " +
           "form was sent without JavaScript). A failed login shows \"The email or password is not " +
-          "correct.\" and keeps the email, never the password.\n\n" +
+          "correct.\" and keeps the email, never the password. The right password for an email that " +
+          "isn't verified yet shows \"Please verify your email first.\" with a **Send the link again** " +
+          "form (`resendVerificationAction`).\n\n" +
           SERVER_ACTION_NOTE +
           "**To log in from Postman or scripts, use `POST /api/login`.**",
         responses: serverActionResponses,
@@ -1155,7 +1394,8 @@ export const openApiSpec = {
           "next to its field; the form keeps what was typed except the two passwords, which come " +
           "back empty. A taken email shows \"An account with this email already exists.\" next to " +
           "the email field. On success the browser goes to `/register/done` (a 303 redirect when " +
-          "the form was sent without JavaScript).\n\n" +
+          "the form was sent without JavaScript), after the verification email was sent (a failure " +
+          "doesn't undo the sign-up).\n\n" +
           SERVER_ACTION_NOTE +
           "**To sign up from Postman or scripts, use `POST /api/register`.**",
         responses: serverActionResponses,
@@ -1167,11 +1407,82 @@ export const openApiSpec = {
         operationId: "registerDonePage",
         summary: "Account created page (HTML, public)",
         description:
-          "Where the sign-up form goes after success: \"Your account is ready. You can log in " +
-          "now.\", with a **Log in** button to `/login`.",
+          "Where the sign-up form goes after success. It says the account is saved and a link was sent " +
+          "to the email (\"Check your inbox\"), or — when the mail server didn't take it — \"We saved " +
+          "your account, but we couldn't send the link.\" Both offer a **Send the link again** form.",
         responses: {
           200: htmlResponse("HTML confirmation page"),
         },
+      },
+      post: {
+        tags: ["Register (pages)"],
+        operationId: "registerDoneResendAction",
+        summary: "Send the link again (Server Action, browser only)",
+        description:
+          "Runs `resendVerificationAction` (`app/verify-email/actions.ts`): a new verification link, at " +
+          "most 3 per email per 15 minutes. The same form is on `/login` and `/verify-email`.\n\n" +
+          SERVER_ACTION_NOTE +
+          "**From Postman or scripts, use `POST /api/verify-email/resend`.**",
+        responses: serverActionResponses,
+      },
+    },
+    "/verify-email": {
+      get: {
+        tags: ["Auth (pages)"],
+        operationId: "verifyEmailPage",
+        summary: "Verify your email (HTML, public — the link in the email)",
+        description:
+          "`?token=…` from the verification email. A valid token marks the email verified and is used " +
+          "up: \"Your email is verified. You can log in now.\" with a **Log in** button. An invalid, " +
+          "used or expired link says which (\"This verification link has already been used.\"), with a " +
+          "**Send a new link** form (a Server Action, as on `/register/done`).",
+        parameters: [{ name: "token", in: "query", required: true, description: "The token from the email's link", schema: { type: "string" } }],
+        responses: { 200: htmlResponse("HTML page: verified, or why the link doesn't work") },
+      },
+    },
+    "/forgot-password": {
+      get: {
+        tags: ["Auth (pages)"],
+        operationId: "forgotPasswordPage",
+        summary: "Forgot your password? (HTML, public)",
+        description: "One email field and **Send me a link**.",
+        responses: { 200: htmlResponse("HTML page") },
+      },
+      post: {
+        tags: ["Auth (pages)"],
+        operationId: "forgotPasswordFormAction",
+        summary: "Ask for a reset link (Server Action, browser only)",
+        description:
+          "Runs `forgotPasswordAction`: always \"If an account exists for this email, we sent a link.\" " +
+          "(at most 3 per email per 15 minutes).\n\n" +
+          SERVER_ACTION_NOTE +
+          "**From Postman or scripts, use `POST /api/forgot-password`.**",
+        responses: serverActionResponses,
+      },
+    },
+    "/reset-password": {
+      get: {
+        tags: ["Auth (pages)"],
+        operationId: "resetPasswordPage",
+        summary: "Choose a new password (HTML, public — the link in the email)",
+        description:
+          "`?token=…` from the reset email (valid 1 hour). A good link shows the new password form " +
+          "(looking doesn't use the link); an invalid, used or expired one says which, with **Ask for a " +
+          "new link** (`/forgot-password`).",
+        parameters: [{ name: "token", in: "query", required: true, description: "The token from the email's link", schema: { type: "string" } }],
+        responses: { 200: htmlResponse("HTML page") },
+      },
+      post: {
+        tags: ["Auth (pages)"],
+        operationId: "resetPasswordFormAction",
+        summary: "Save the new password (Server Action, browser only)",
+        description:
+          "Runs `resetPasswordAction`: the sign-up password rules; on success the password is changed, " +
+          "the link used, the other reset links cancelled and the email marked verified, then `/login` " +
+          "with \"Your password was changed. You can log in now.\"\n\n" +
+          SERVER_ACTION_NOTE +
+          "**From Postman or scripts, use `POST /api/reset-password`.**",
+        responses: serverActionResponses,
       },
     },
     "/api/announcements": {
@@ -1726,6 +2037,12 @@ export const openApiSpec = {
           age: { type: "integer", minimum: 0, example: 22 },
           department: { type: "string", example: "MIS" },
           graduationYear: { type: "integer", minimum: 1950, example: 2024 },
+          photoUrl: {
+            type: "string",
+            format: "uri",
+            description: "The profile photo (Cloudinary). Left out when there is none. Set only by the photo routes.",
+            example: "https://res.cloudinary.com/demo/image/upload/v1/iu-alumni/avatars/abc123.jpg",
+          },
         },
         additionalProperties: { type: "string" },
         description:
@@ -1745,9 +2062,44 @@ export const openApiSpec = {
           graduationYear: { type: "integer", minimum: 1950, example: 2024, description: "Optional; from 1950 to next year. Form-data sends it as text, e.g. \"2024\"" },
           department: { type: "string", maxLength: 100, example: "Management Information Systems" },
           city: { type: "string", maxLength: 100, example: "Istanbul", description: "Stored with the dynamic fields (extra)" },
+          captchaToken: { type: "string", description: "The Cloudflare Turnstile token; required when captcha is configured (otherwise 400 `captcha failed`)", example: "XXXX.DUMMY.TOKEN.XXXX" },
         },
         description:
           "Any other field (e.g. `role`, `id`, `password_hash`) is ignored: a new user is always a graduate.",
+      },
+      EmailInput: {
+        type: "object",
+        required: ["email"],
+        properties: { email: { type: "string", format: "email", example: "elif.koc@example.com" } },
+      },
+      ForgotPasswordInput: {
+        type: "object",
+        required: ["email"],
+        properties: {
+          email: { type: "string", format: "email", example: "elif.koc@example.com" },
+          captchaToken: {
+            type: "string",
+            description:
+              "The Cloudflare Turnstile token from the captcha box. Required when the server has TURNSTILE_SECRET_KEY " +
+              "(missing or refused → 400 `captcha failed`); ignored when captcha is not configured. With Cloudflare's " +
+              "always-pass TEST secret, any value passes (e.g. `XXXX.DUMMY.TOKEN.XXXX`).",
+            example: "XXXX.DUMMY.TOKEN.XXXX",
+          },
+        },
+      },
+      ResetPasswordInput: {
+        type: "object",
+        required: ["token", "password", "confirmPassword"],
+        properties: {
+          token: { type: "string", description: "The token from the reset link (43 characters)" },
+          password: { type: "string", format: "password" },
+          confirmPassword: { type: "string", format: "password" },
+        },
+      },
+      Message: {
+        type: "object",
+        required: ["message"],
+        properties: { message: { type: "string" } },
       },
       LoginInput: {
         type: "object",
@@ -1755,6 +2107,14 @@ export const openApiSpec = {
         properties: {
           email: { type: "string", format: "email", example: "ayse.yilmaz1@ogr.iu.edu.tr" },
           password: { type: "string", format: "password", example: "your-dev-password1" },
+          captchaToken: {
+            type: "string",
+            description:
+              "The Cloudflare Turnstile token from the captcha box. Required when the server has TURNSTILE_SECRET_KEY " +
+              "(missing or refused → 400 `captcha failed`); ignored when captcha is not configured. With Cloudflare's " +
+              "always-pass TEST secret, any value passes (e.g. `XXXX.DUMMY.TOKEN.XXXX`).",
+            example: "XXXX.DUMMY.TOKEN.XXXX",
+          },
         },
       },
       Token: {
@@ -1774,6 +2134,27 @@ export const openApiSpec = {
           id: { type: "integer", example: 1 },
           name: { type: "string", example: "Ayşe Yılmaz" },
           role: { type: "string", enum: ["graduate", "admin"], example: "graduate" },
+          photoUrl: { type: "string", format: "uri", description: "Your profile photo; left out when there is none." },
+        },
+      },
+      PhotoUpload: {
+        type: "object",
+        required: ["photo"],
+        properties: {
+          photo: { type: "string", format: "binary", description: "JPEG, PNG or WebP (checked by its bytes), at most 2 MB." },
+        },
+      },
+      Photo: {
+        type: "object",
+        required: ["photoUrl"],
+        properties: {
+          photoUrl: {
+            type: "string",
+            format: "uri",
+            nullable: true,
+            description: "The new photo's address, or null after DELETE. Never Cloudinary's public id.",
+            example: "https://res.cloudinary.com/demo/image/upload/v1/iu-alumni/avatars/abc123.jpg",
+          },
         },
       },
       ProfilePatch: {
@@ -1793,6 +2174,17 @@ export const openApiSpec = {
           currentPassword: { type: "string", format: "password" },
           newPassword: { type: "string", format: "password", minLength: 8, description: "At least 8 characters with a letter and a number, at most 72 bytes" },
           confirmPassword: { type: "string", format: "password", description: "The same as newPassword" },
+        },
+      },
+      Health: {
+        type: "object",
+        required: ["status", "mail"],
+        description:
+          "The answer of `GET /api/health`: `status` is `ok`, or `down` when a check failed " +
+          "(HTTP 503); `mail` is the mail check: `ok`, `down` or `not configured`.",
+        properties: {
+          status: { type: "string", enum: ["ok", "down"], example: "ok" },
+          mail: { type: "string", enum: ["ok", "down", "not configured"], example: "ok" },
         },
       },
       Forbidden: {
@@ -2015,6 +2407,8 @@ const WHO: Record<string, Record<string, Who>> = {
   "/api/announcements/{id}": { put: "admin", patch: "admin", delete: "admin" },
   "/api/me": { get: "login", patch: "login" },
   "/api/me/password": { put: "login" },
+  "/api/me/photo": { post: "login", delete: "login" },
+  "/api/users/{id}/photo": { post: "own", delete: "own" },
   "/api/me/applications": { get: "login" },
   "/api/me/jobs": { get: "login" },
   "/api/register": { post: "guestOrAdmin" },

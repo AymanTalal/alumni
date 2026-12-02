@@ -15,7 +15,13 @@
 
 services:
   app:
-    build: .
+    build:
+      context: .
+      args:
+        # Turnstile's SITE key is public and is built INTO the page's JavaScript by `next build`
+        # (NEXT_PUBLIC_…), so it must be there at build time: the Dockerfile takes it as a build
+        # argument. Changing it needs `docker compose up --build`.
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${NEXT_PUBLIC_TURNSTILE_SITE_KEY:-}
     ports:
       - "3000:3000"
     environment:
@@ -24,6 +30,23 @@ services:
       # Signs the login tokens; read from .env (no default on purpose: without it, logging in fails
       # with a clear "JWT_SECRET is not set" message instead of using a known secret)
       JWT_SECRET: ${JWT_SECRET:-}
+      # The mail service's keys (lib/services/mailService.ts), read from .env. No defaults on purpose:
+      # without them sending says "mail is not configured" and /api/health says mail: not configured.
+      # Switching provider (Mailtrap live / sandbox, Brevo) only changes these values.
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-}
+      MAIL_USER: ${MAIL_USER:-}
+      MAIL_PASS: ${MAIL_PASS:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      # Our site's address, for the links inside emails
+      APP_URL: ${APP_URL:-}
+      # The bot check (lib/services/captchaService.ts). The secret is read at run time; without it the
+      # check is skipped ("captcha not configured"). The site key is also a build argument (above).
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+      NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${NEXT_PUBLIC_TURNSTILE_SITE_KEY:-}
+      # Profile photos (lib/services/imageService.ts), read at run time. Without it photo uploads are
+      # "not configured" and everyone keeps their initials.
+      CLOUDINARY_URL: ${CLOUDINARY_URL:-}
     depends_on:
       db:
         condition: service_healthy

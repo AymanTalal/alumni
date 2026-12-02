@@ -34,7 +34,7 @@ export default function UserDetailView({ user, deleteAction, canEdit, canDelete 
 
   return (
     <DetailHeader
-      media={<Avatar name={user.name} size="xl" />}
+      media={<Avatar name={user.name} size="xl" photoUrl={user.photoUrl} />}
       title={user.name}
       subtitle={user.email ? <span className="break-all">{user.email}</span> : "Email: Not given"}
       chips={

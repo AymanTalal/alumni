@@ -25,6 +25,7 @@ type Props = {
   items: MenuItem[]; // the account items for this viewer
   currentId?: string;
   userName?: string;
+  userPhotoUrl?: string;
   logoutAction: () => Promise<void>;
   layout: "bar" | "column";
 };
@@ -45,7 +46,7 @@ function LogoutForm({ label, logoutAction, wide }: { label: string; logoutAction
 }
 
 // The logged-in user's menu (wide screens)
-function UserMenu({ items, currentId, userName, logoutAction }: Omit<Props, "layout"> & { userName: string }) {
+function UserMenu({ items, currentId, userName, userPhotoUrl, logoutAction }: Omit<Props, "layout"> & { userName: string }) {
   const menu = useRef<HTMLDetailsElement>(null);
 
   // A click outside the open menu closes it
@@ -74,7 +75,7 @@ function UserMenu({ items, currentId, userName, logoutAction }: Omit<Props, "lay
     >
       <summary className="flex cursor-pointer list-none items-center gap-2 rounded-control py-1 pr-2 pl-1 text-sm font-medium text-ink transition-colors hover:bg-subtle group-open:bg-subtle [&::-webkit-details-marker]:hidden">
         <span aria-hidden="true">
-          <Avatar name={userName} size="sm" />
+          <Avatar name={userName} size="sm" photoUrl={userPhotoUrl} />
         </span>
         <span className="max-w-40 truncate">{userName}</span>
         <span className="sr-only">— account menu</span>
@@ -100,10 +101,10 @@ function UserMenu({ items, currentId, userName, logoutAction }: Omit<Props, "lay
   );
 }
 
-export default function AccountMenu({ items, currentId, userName, logoutAction, layout }: Props) {
+export default function AccountMenu({ items, currentId, userName, userPhotoUrl, logoutAction, layout }: Props) {
   if (items.length === 0) return null;
   if (layout === "bar" && userName) {
-    return <UserMenu items={items} currentId={currentId} userName={userName} logoutAction={logoutAction} />;
+    return <UserMenu items={items} currentId={currentId} userName={userName} userPhotoUrl={userPhotoUrl} logoutAction={logoutAction} />;
   }
   return (
     <ul className={layout === "bar" ? "flex items-center gap-1" : "flex flex-col items-start gap-1"}>

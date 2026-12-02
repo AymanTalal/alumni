@@ -7,9 +7,13 @@
 import { NextResponse } from "next/server";
 import { canSignUp } from "@/lib/auth/permissions";
 import { requestUser } from "@/lib/auth/requestUser";
+import { CAPTCHA_FIELD, ipOf } from "@/lib/captcha";
+import { captchaFailed } from "@/lib/http/captchaFailed";
 import { notAllowed } from "@/lib/http/forbidden";
 import { validationFailed } from "@/lib/http/validationFailed";
 import * as UserModel from "@/lib/models/user";
+import { verify } from "@/lib/services/captchaService";
+import { sendVerificationEmail } from "./accountEmails";
 
 const NOT_JSON_OR_FORM_DATA = "Request body must be JSON or form-data";
 
@@ -38,10 +42,12 @@ async function readBody(request: Request): Promise<UserModel.RegisterInput | nul
 // POST /api/register: name, email, password, confirmPassword (required), department, city,
 // graduationYear (optional). Any role, id or password_hash in the body is ignored: the new user is
 // always a graduate.
-//   201 + the new user (no password_hash)
+//   201 + the new user (no password_hash) and emailSent: true / false — whether the verification
+//       email went out (false: the account is saved anyway; POST /api/verify-email/resend sends it again)
 //   400 { error: "validation failed", fields: { … } } — every broken field at once
 //   400 { error: "Request body must be JSON or form-data" }
 //   409 { error: "An account with this email already exists." }
+//   400 { error: "captcha failed" } — captcha configured, and captchaToken missing or refused
 //   403 { error: "not allowed" } — a logged-in graduate (sign up: guests and admins only)
 export const register = async (request: Request) => {
   if (!canSignUp(requestUser(request))) return notAllowed();
@@ -49,8 +55,20 @@ export const register = async (request: Request) => {
   const body = await readBody(request);
   if (body === null) return NextResponse.json({ error: NOT_JSON_OR_FORM_DATA }, { status: 400 });
 
+  // The bot check (Cloudflare Turnstile) before anything is saved
+  if (!(await verify(body[CAPTCHA_FIELD], ipOf(request))).ok) return captchaFailed();
+
   const result = await UserModel.registerUser(body);
-  if ("user" in result) return NextResponse.json(result.user, { status: 201 });
+  if ("user" in result) {
+    // Saved. The verification email: a failure here never undoes the sign-up
+    let emailSent = false;
+    try {
+      emailSent = (await sendVerificationEmail({ id: result.user.id, name: result.user.name, email: result.user.email as string })).sent;
+    } catch (error) {
+      console.error(`register: the verification email could not be prepared (${(error as { code?: string })?.code ?? "no code"})`);
+    }
+    return NextResponse.json({ ...result.user, emailSent }, { status: 201 });
+  }
   if (result.error === "validation") return validationFailed(result.fields);
   return NextResponse.json({ error: result.message }, { status: 409 });
 };

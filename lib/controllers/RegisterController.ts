@@ -5,11 +5,12 @@
 
 import { canSignUp, type Viewer } from "@/lib/auth/permissions";
 import * as UserModel from "@/lib/models/user";
+import { sendVerificationEmail } from "./accountEmails";
 import { clientMessageFor, PAGE_ERROR } from "./databaseErrors";
 import { NOT_ALLOWED, toPageMessage } from "./pageMessages";
 
 export type RegisterPageResult =
-  | { userId: number }
+  | { userId: number; email: string; emailSent: boolean }
   | { fields: UserModel.RegisterFieldErrors }
   | { error: string };
 
@@ -26,7 +27,18 @@ export async function register(viewer: Viewer, input: UserModel.RegisterInput): 
     return { error: PAGE_ERROR };
   }
 
-  if ("user" in result) return { userId: result.user.id };
+  if ("user" in result) {
+    // The account is saved. Now the verification email — if it can't be sent (the mail server is
+    // down, or anything else), the account STAYS saved and the next page offers "Send the link again".
+    const user = { id: result.user.id, name: result.user.name, email: result.user.email as string };
+    let emailSent = false;
+    try {
+      emailSent = (await sendVerificationEmail(user)).sent;
+    } catch (error) {
+      clientMessageFor(error); // logged on the server; the sign-up itself worked
+    }
+    return { userId: user.id, email: user.email, emailSent };
+  }
   if (result.error === "validation") return { fields: result.fields };
   return { fields: { email: result.message } };
 }

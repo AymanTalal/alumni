@@ -1,8 +1,13 @@
 // Shared UI: an initials avatar (DESIGN.md, Richer layer v2) — for people (Ayşe Yılmaz → "AY") and
 // companies (Trendyol → "T"). The tint is picked from the brand tints by the name itself, so the
 // same name always gets the same color (no randomness, the same on the server and in the browser).
+// With a profile photo (photoUrl, a Cloudinary address — Week 11, the image service) the photo is
+// shown instead of the initials, through next/image (res.cloudinary.com is allowed in next.config.ts);
+// any other address is ignored and the initials are shown.
 // Markup and styling only; the name is announced by the text next to it, so the avatar is hidden
 // from screen readers.
+
+import Image from "next/image";
 
 // The brand tints (BRAND.md): light green, light yellow, light gray — each with a readable text color
 const TINTS = [
@@ -30,12 +35,29 @@ type Props = {
   letters?: 1 | 2; // 1 for a company, 2 for a person
   size?: "sm" | "md" | "lg" | "xl";
   shape?: "circle" | "square"; // square (rounded) for companies
+  photoUrl?: string; // a person's profile photo; missing → the initials
 };
 
 const SIZES = { sm: "h-8 w-8 text-xs", md: "h-10 w-10 text-sm", lg: "h-12 w-12 text-base", xl: "h-16 w-16 text-xl" };
+const PIXELS = { sm: 32, md: 40, lg: 48, xl: 64 };
 
-export default function Avatar({ name, letters = 2, size = "md", shape = "circle" }: Props) {
+// Only photos stored by our image service are shown
+const isPhoto = (url: string | undefined): url is string => typeof url === "string" && url.startsWith("https://res.cloudinary.com/");
+
+export default function Avatar({ name, letters = 2, size = "md", shape = "circle", photoUrl }: Props) {
   const radius = shape === "square" ? "rounded-control" : "rounded-full";
+  if (isPhoto(photoUrl)) {
+    return (
+      <Image
+        src={photoUrl}
+        alt=""
+        aria-hidden="true"
+        width={PIXELS[size]}
+        height={PIXELS[size]}
+        className={`shrink-0 bg-subtle object-cover ${radius} ${SIZES[size]}`}
+      />
+    );
+  }
   return (
     <span
       aria-hidden="true"

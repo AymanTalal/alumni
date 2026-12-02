@@ -133,7 +133,7 @@ Also used by every page: `PageContainer` (with `band` / `overlap`, and `pageWidt
 | **Bar list** | `BarList.tsx` | A horizontal bar chart in plain HTML/CSS: label, a green bar relative to the largest, the count at its end |
 | **Inset** | `Inset.tsx` | A light box inside a Panel for a small form that belongs to the panel's list (e.g. "Add application") |
 | **Person card** | `lib/views/users/PersonCard.tsx` | A person as a link card: initials avatar, name, department chip, city chip if it exists |
-| **Avatar** | `Avatar.tsx` | Initials (a person: 2 letters; a company: 1, square); the tint is picked from the brand tints by the name, so it never changes |
+| **Avatar** | `Avatar.tsx` | A person's **profile photo** when they have one (`photoUrl`, a Cloudinary address, through `next/image`, same size and shape), otherwise initials (a person: 2 letters; a company: 1, square); the tint is picked from the brand tints by the name, so it never changes |
 | **Icon circle** | `IconCircle.tsx` | An icon in a soft tinted circle: `primary`, `accent`, `neutral`, `onAction` |
 | **Link card** | `LinkCard.tsx` (`linkCardClasses`) | A card that is one link: hover lift, action-green border, deeper shadow, a yellow top strip, 150 ms; `highlight` keeps the strip on |
 | **Chip** | `Chip.tsx` | A small metadata label (department, city, date, count) with an optional icon; quieter than a Badge |

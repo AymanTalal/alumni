@@ -9,12 +9,13 @@ import * as UserModel from "@/lib/models/user";
 import { clientMessageFor, PAGE_ERROR } from "./databaseErrors";
 
 export const LOGIN_FAILED = "The email or password is not correct.";
+export const EMAIL_NOT_VERIFIED = "Please verify your email first. We sent you a link when you signed up.";
 
 export type LoginFieldErrors = { email?: string; password?: string };
 export type LoginPageResult =
   | { token: string; account: UserModel.Account }
   | { fields: LoginFieldErrors }
-  | { error: string };
+  | { error: string; unverified?: boolean };
 
 // Checks the email and password. A failed login gets ONE message, whatever the reason (unknown
 // email, wrong password, no password yet), so the page never tells which emails exist.
@@ -24,7 +25,7 @@ export async function login(email: string, password: string): Promise<LoginPageR
   if (password === "") fields.password = "Enter your password.";
   if (Object.keys(fields).length > 0) return { fields };
 
-  let account: UserModel.Account | null;
+  let account: Awaited<ReturnType<typeof UserModel.verifyLogin>>;
   try {
     account = await UserModel.verifyLogin(email, password);
   } catch (error) {
@@ -32,9 +33,12 @@ export async function login(email: string, password: string): Promise<LoginPageR
     return { error: PAGE_ERROR };
   }
   if (!account) return { error: LOGIN_FAILED };
+  // Only now (the password was right): an email that isn't verified yet can't log in
+  if (!account.emailVerified) return { error: EMAIL_NOT_VERIFIED, unverified: true };
 
   // A missing JWT_SECRET throws here on purpose: the error page shows, and the server log says why
-  return { token: await signToken(account), account };
+  const { id, name, role } = account;
+  return { token: await signToken(account), account: { id, name, role } };
 }
 
 // Where to go after logging in: the ?next= path when it is a safe path ON THIS SITE, otherwise

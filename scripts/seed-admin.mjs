@@ -47,15 +47,15 @@ async function main() {
   const client = await connect(url);
   try {
     const { rows: tables } = await client.query(
-      "SELECT 1 FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'role'",
+      "SELECT 1 FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'email_verified_at'",
     );
-    if (tables.length === 0) fail("The users table has no role column yet. Run the migrations first: npm run migrate");
+    if (tables.length === 0) fail("The users table is not up to date (no email_verified_at column yet). Run the migrations first: npm run migrate");
 
     await client.query("BEGIN");
     try {
       // FOR UPDATE: two runs at the same moment can't both create the account
       const { rows } = await client.query(
-        "SELECT id, role, password_hash FROM users WHERE lower(email) = $1 AND btrim(email) <> '' FOR UPDATE",
+        "SELECT id, role, password_hash, email_verified_at FROM users WHERE lower(email) = $1 AND btrim(email) <> '' FOR UPDATE",
         [email],
       );
       const changes = [];
@@ -64,12 +64,17 @@ async function main() {
         if (password === "") fail("No account uses ADMIN_EMAIL yet, so ADMIN_PASSWORD is needed to create it.");
         const hash = await bcrypt.hash(password, BCRYPT_COST);
         await client.query(
-          "INSERT INTO users (name, email, role, password_hash) VALUES ($1, $2, 'admin', $3)",
+          "INSERT INTO users (name, email, role, password_hash, email_verified_at) VALUES ($1, $2, 'admin', $3, now())",
           [name, email, hash],
         );
         changes.push("created the account as admin");
       } else {
         const user = rows[0];
+        // The admin's own email counts as verified (migration 009), so they can always log in
+        if (user.email_verified_at === null) {
+          await client.query("UPDATE users SET email_verified_at = now(), updated_at = now() WHERE id = $1", [user.id]);
+          changes.push("email marked verified");
+        }
         if (user.role !== "admin") {
           await client.query("UPDATE users SET role = 'admin', updated_at = now() WHERE id = $1", [user.id]);
           changes.push("promoted to admin");

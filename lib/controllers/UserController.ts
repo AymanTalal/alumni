@@ -6,6 +6,7 @@
 import { canAddUser, canChangeRole, canDeleteUser, canEditUser } from "@/lib/auth/permissions";
 import * as UserModel from "@/lib/models/user";
 import type { Account, PartialUserData, User, UserData } from "@/lib/models/user";
+import { forgetPhoto } from "./photos";
 import { clientMessageFor, PAGE_ERROR } from "./databaseErrors";
 import { NOT_ALLOWED, withPageMessages } from "./pageMessages";
 
@@ -106,7 +107,9 @@ async function remove(viewer: Account, id: number | string): Promise<DeleteResul
   return safely(async () => {
     const result = await UserModel.deleteUser(numericId);
     if (result === "last-admin") return { error: LAST_ADMIN };
-    return result ? { id: numericId } : { error: notFoundMessage(id) };
+    if (!result) return { error: notFoundMessage(id) };
+    await forgetPhoto(result.photoPublicId); // their photo leaves Cloudinary too
+    return { id: numericId };
   });
 }
 

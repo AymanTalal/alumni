@@ -5,10 +5,10 @@ import AdminShell from "@/lib/views/admin/AdminShell";
 import AdminUsersView from "@/lib/views/admin/AdminUsersView";
 import { UsersIcon } from "@/lib/views/ui/icons";
 import Panel from "@/lib/views/ui/Panel";
-import { changeRoleAction, deleteUserAction } from "../actions";
+import { changeRoleAction, deleteUserAction, removeUserPhotoAction } from "../actions";
 
 // Route: "/admin/users" (?q= searches by name or email) — ADMIN ONLY (requireAdmin). The users table:
-// change a role, Edit (the profile form /users/{id}/edit), Delete. The rules — never your own admin
+// change a role, Edit (the profile form /users/{id}/edit), Remove photo, Delete. The rules — never your own admin
 // role, never yourself, never the last admin — are checked on the server by the Server Actions
 // (../actions.ts) through UserController and lib/auth/permissions.ts.
 
@@ -30,6 +30,7 @@ export default async function AdminUsersPage({ searchParams }: PageProps<"/admin
           viewerId={viewer.id}
           changeRoleAction={changeRoleAction}
           deleteAction={deleteUserAction}
+          removePhotoAction={removeUserPhotoAction}
         />
       </Panel>
     </AdminShell>
