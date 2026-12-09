@@ -9,7 +9,8 @@
 // 200 { "status": "ok", "database": "ok",
 //       "mail":    "ok" | "down" | "not configured",
 //       "photos":  "ok" | "down" | "not configured",      (Cloudinary)
-//       "captcha": "configured" | "not configured" }     (Turnstile: no ping exists; the setting only)
+//       "captcha": "configured" | "not configured",      (Turnstile: no ping exists; the setting only)
+//       "version": { "commit": "abc1234" | "dev", "builtAt": "2026-12-09T10:00:00.000Z" } }  (lib/version.ts)
 // 503 { "error": "service unavailable", "reason": "The database is not reachable. Try again later." }
 //     — the database is down: checkDatabase throws and the error handler answers (logged to logs/error.log)
 // The answer never says why a service is down (no host, account or error text): that is logged.
@@ -19,8 +20,9 @@ import { checkDatabase } from "@/lib/models/health";
 import { captchaStatus } from "@/lib/services/captchaService";
 import { checkImages } from "@/lib/services/imageService";
 import { checkMail } from "@/lib/services/mailService";
+import { getVersion } from "@/lib/version";
 
 export const get = async () => {
   const [database, mail, photos] = await Promise.all([checkDatabase(), checkMail(), checkImages()]);
-  return NextResponse.json({ status: "ok", database, mail: mail.status, photos, captcha: captchaStatus() });
+  return NextResponse.json({ status: "ok", database, mail: mail.status, photos, captcha: captchaStatus(), version: getVersion() });
 };

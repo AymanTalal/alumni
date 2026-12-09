@@ -534,7 +534,7 @@ export const openApiSpec = {
               "application/json": {
                 schema: { $ref: "#/components/schemas/Health" },
                 examples: {
-                  "Everything ok": { value: { status: "ok", database: "ok", mail: "ok", photos: "ok", captcha: "configured" } },
+                  "Everything ok": { value: { status: "ok", database: "ok", mail: "ok", photos: "ok", captcha: "configured", version: { commit: "abc1234", builtAt: "2026-12-09T10:00:00.000Z" } } },
                   "CI machine (no keys)": {
                     value: { status: "ok", database: "ok", mail: "not configured", photos: "not configured", captcha: "not configured" },
                   },
@@ -2182,7 +2182,7 @@ export const openApiSpec = {
       },
       Health: {
         type: "object",
-        required: ["status", "database", "mail", "photos", "captcha"],
+        required: ["status", "database", "mail", "photos", "captcha", "version"],
         description:
           "The 200 answer of `GET /api/health`: the app and the database work. The services are " +
           "reported only (a `down` here does not make the answer 503).",
@@ -2192,6 +2192,14 @@ export const openApiSpec = {
           mail: { type: "string", enum: ["ok", "down", "not configured"], example: "ok" },
           photos: { type: "string", enum: ["ok", "down", "not configured"], example: "ok" },
           captcha: { type: "string", enum: ["configured", "not configured"], example: "configured" },
+          version: {
+            type: "object",
+            description: "The running version: `commit` is the first 7 characters of the commit id (Render's `RENDER_GIT_COMMIT`), or `dev` without one; `builtAt` is the build time.",
+            properties: {
+              commit: { type: "string", example: "abc1234" },
+              builtAt: { type: "string", format: "date-time", example: "2026-12-09T10:00:00.000Z" },
+            },
+          },
         },
       },
       Forbidden: {

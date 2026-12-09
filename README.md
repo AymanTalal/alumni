@@ -2,6 +2,8 @@
 
 > **Every IU graduate, one step away.** A web platform that connects a university with its graduates — a semester-long project for the Web Programming course (YBSB3001), built week by week, with the goal of being adopted as the university's official alumni tracking system.
 
+**Live:** <https://iu-alumni.onrender.com/>
+
 ## 📖 About
 
 Universities lose touch with graduates soon after they leave campus. IU Alumni gives the school a searchable record of its alumni, lets graduates keep their profile up to date and post and apply to jobs, and gives admins one place to manage it all. This repository documents the build from day one: architecture, weekly progress and the reasoning behind it.
@@ -95,7 +97,7 @@ Only one app can use port 3000: `docker compose stop app` before `npm run dev`. 
 
 ## 🌍 Going live
 
-**Live:** `https://<your-service>.onrender.com` *(placeholder — put the real address here after the first deploy)*
+**Live:** <https://iu-alumni.onrender.com/>
 
 "A machine tries it first, nobody carries it."
 - **CI:** every push and pull request to `main` runs `.github/workflows/ci.yml`: lint, build, the Docker image, a fresh PostgreSQL, then `GET /api/health` must be 200.

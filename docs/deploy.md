@@ -23,6 +23,8 @@ git push ──► GitHub Actions (.github/workflows/ci.yml) ──green──�
 
 **200** when the app and the **database** work; the outside services are **reported** only (`mail`, `photos`: `ok` / `down` / `not configured`; `captcha`: `configured` / `not configured`). A mail outage or a machine without keys can't block a deploy. **503** when the database can't be reached. Details: [services.md](services.md#health-what-is-checked-week-12).
 
+**Which version is live?** The site footer shows "Version abc1234 · built …" (the first 7 characters of Render's `RENDER_GIT_COMMIT`; "Version dev" on your machine), and `/api/health` has the same in `version` — compare it with `git log -1 --format=%h` to check that a push really went live.
+
 ## CI: `.github/workflows/ci.yml`
 
 On every **push and pull request to `main`**, at most 10 minutes, no secrets:
@@ -76,5 +78,5 @@ Already in `render.yaml` (don't type them): `DATABASE_URL` (from the database, i
 npm ci && npm run lint && npm run build
 docker build -t alumni:ci .
 docker run --rm -p 3000:3000 -e DATABASE_URL="postgresql://…" -e JWT_SECRET="$(openssl rand -base64 32)" alumni:ci
-curl -i http://localhost:3000/api/health      # 200 { "status": "ok", "database": "ok", … }
+curl -i http://localhost:3000/api/health      # 200 { "status": "ok", "database": "ok", …, "version": { "commit": "dev", … } }
 ```
