@@ -10,7 +10,7 @@ Controller by prefix: `/api/users` → `ApiUserController`; `/api/register` → 
 
 | Method | Route | Description |
 |---|---|---|
-| `GET` | `/api/health` | Health + mail check: `200 { "status": "ok", "mail": "ok" \| "not configured" }`, or **`503 { "status": "down", "mail": "down" }`** when the mail server can't be reached |
+| `GET` | `/api/health` | The deploy gate: **200** `{ "status": "ok", "database": "ok", "mail", "photos", "captcha" }` when the app and its database work (each service only **reported**: `ok` / `down` / `not configured`; `captcha`: `configured` / `not configured`); **503** `service unavailable` when the database can't be reached ([services.md](services.md#health-what-is-checked-week-12)) |
 | `GET` / `POST` | `/api/users` | 🔒 List users / create a user (form-data). Create: admin only |
 | `GET` / `PUT` / `PATCH` / `DELETE` | `/api/users/{id}` | 🔒 One user / replace (form-data) / update some fields (form-data) / delete |
 | `POST` | `/api/register` | Public sign-up (+ `captchaToken` when captcha is configured, else 400 `captcha failed`): `name`, `email`, `password`, `confirmPassword` required; `graduationYear`, `department`, `city` optional. **201** + the user + `emailSent` (never the hash; a `role` in the body is ignored, always graduate), **400** `{ "error": "validation failed", "fields": { … } }`, **409** `"An account with this email already exists."` |

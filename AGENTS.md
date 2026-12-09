@@ -12,6 +12,7 @@ Read only the docs you need for the task: `README.md` for the overview, then the
 | A migration, model, table, column, factory, seed, validation rule | `ddd.md` + `docs/database.md` (a new migration also gets a row in its Migrations table) |
 | Colors, tokens, shared UI | `BRAND.md` / `DESIGN.md` / `docs/design.md` |
 | A command or env variable | `README.md` (Run from zero, Commands, Environment variables) |
+| `Dockerfile`, `scripts/start.sh`, `.github/workflows/`, `render.yaml`, `/api/health` | `docs/deploy.md` (+ `README.md` "Going live") |
 
 <!-- BEGIN:nextjs-agent-rules -->
 

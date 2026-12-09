@@ -30,6 +30,7 @@ Universities lose touch with graduates soon after they leave campus. IU Alumni g
 - [x] **Week 9 — Brand and design:** brand kit, design references, redesigned views as one system ([BRAND.md](BRAND.md), [DESIGN.md](DESIGN.md), [design](docs/design.md))
 - [x] **Week 10 — Authentication:** sign-up, login (JWT), roles guest/graduate/admin, auth middleware (401/403), job owners (migrations 007–008), admin panel, menus by role, personal pages ([auth](docs/auth.md))
 - [x] **Week 11 — Services:** layers documented; mail service (`sendMail`, `checkMail`, `/api/health` mail check), admin Mail page, email verification and password reset (migration 009), Cloudflare Turnstile bot check, profile photos with Cloudinary (migration 010) ([services](docs/services.md), [auth](docs/auth.md#email-verification-and-password-reset))
+- [x] **Week 12 — Going live:** one Dockerfile (standalone output, migrations + admin at start, `PORT`), `/api/health` as the gate (database only; services reported), GitHub Actions CI, Render Blueprint ([deploy](docs/deploy.md))
 
 **Open items (planned):** job posting rules and migration `006` ([ddd.md](ddd.md#job-posting-rules-planned)); validation middleware (400 `{ "error": "validation failed", "fields": … }`); consistent invalid-id answers (404 on users, 400 on jobs); `GET /api/users/{id}?include=jobs`; a factory and seed for applications; the `/jobs` and `/applications` pages in Swagger.
 
@@ -92,6 +93,17 @@ Only one app can use port 3000: `docker compose stop app` before `npm run dev`. 
 | `docker compose exec db psql -U alumni -d alumni` | SQL prompt |
 | `docker compose logs -f app` · `tail -f logs/error.log` | Request lines and errors · the error log |
 
+## 🌍 Going live
+
+**Live:** `https://<your-service>.onrender.com` *(placeholder — put the real address here after the first deploy)*
+
+"A machine tries it first, nobody carries it."
+- **CI:** every push and pull request to `main` runs `.github/workflows/ci.yml`: lint, build, the Docker image, a fresh PostgreSQL, then `GET /api/health` must be 200.
+- **CD:** Render (`render.yaml`, `autoDeployTrigger: checksPass`) deploys a commit on `main` by itself only when CI is green.
+- **Red = the old version stays:** failed checks mean no deploy; a new version whose migrations or health check fail never gets traffic.
+
+**Free plan limits:** the app **sleeps after 15 minutes** without visitors (the next visit waits ~1 minute); the **disk is empty after every deploy** (so photos live in Cloudinary and `logs/error.log` starts over); the free **database expires after 30 days**; outgoing mail only on **port 2525** (25, 465 and 587 are blocked). Step by step and the values to type in: [docs/deploy.md](docs/deploy.md).
+
 ## 🔧 Environment variables
 
 Copy `.env.example` to `.env`; it has placeholders only. **Never commit `.env`.**
@@ -102,6 +114,7 @@ Copy `.env.example` to `.env`; it has placeholders only. **Never commit `.env`.*
 - `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` (optional) — the admin made by `npm run seed:admin`
 - `MAIL_HOST`, `MAIL_PORT`, `MAIL_USER`, `MAIL_PASS`, `MAIL_FROM` — SMTP settings of the mail service (optional)
 - `APP_URL` — the site's address, for links inside emails (optional)
+- `PORT` — the app's port in the container (default 3000; Render sets its own). `DATABASE_SSL` — `true` / `verify` to force SSL to the database (optional; `?sslmode=require` in `DATABASE_URL` does the same; local Docker uses none)
 - `TURNSTILE_SECRET_KEY`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY` — the Cloudflare Turnstile bot check (`.env.example` has Cloudflare's always-pass test keys; without them the check is skipped)
 - `CLOUDINARY_URL` — profile photos (`cloudinary://<api key>:<api secret>@<cloud name>`, from the Cloudinary dashboard; optional: without it uploads are "not configured" and everyone shows initials)
 
@@ -115,6 +128,7 @@ Copy `.env.example` to `.env`; it has placeholders only. **Never commit `.env`.*
 | [docs/middleware.md](docs/middleware.md) | Logger, error handler, 404 guard, error log, 404/500 pages, redirects, rules |
 | [docs/services.md](docs/services.md) | Mail, bot check (Turnstile), profile photos (Cloudinary), planned services |
 | [docs/database.md](docs/database.md) | Database service, migrations, seeding, the forgetting test |
+| [docs/deploy.md](docs/deploy.md) | Going live: the container's start, CI (GitHub Actions), Render, the values to fill in |
 | [docs/design.md](docs/design.md) | Theme tokens, shared UI pieces, accessibility |
 | [ddd.md](ddd.md) | Data Design Documentation: tables, fields, rules, ER diagram, decisions |
 | [BRAND.md](BRAND.md) | Brand kit: name, promise, colors, type, voice, logo |

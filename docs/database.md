@@ -19,13 +19,15 @@ docker compose exec db psql -U alumni -d alumni -c "\dt" # list the tables
 
 If port 5432 is taken, remove the `ports` lines of the `db` service in `docker-compose.yml`.
 
+**SSL** (Week 12): local Docker uses none. A hosted database may need it: `?sslmode=require` in `DATABASE_URL` (or `DATABASE_SSL=true`) → encrypted, certificate not checked (libpq's "require"); `sslmode=verify-full` (or `DATABASE_SSL=verify`) → certificate checked too. Render's **internal** URL (what `render.yaml` gives the app) needs none; its **external** URL (psql from your machine) needs `sslmode=require`. One rule for the app (`connectionOptions` in `lib/db.ts`) and the scripts (`scripts/lib/database.mjs`). A connection attempt gives up after 5 s (app) / 10 s (scripts).
+
 > ⚠️ **`docker compose down -v` deletes the database volume** (every table and row). Use plain `docker compose down`.
 
 Env variables used by the data layer: `POSTGRES_*`, `DATABASE_URL`, `SEED_USER_PASSWORD` (the seed), `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NAME` (`seed:admin`) — placeholders in `.env.example`.
 
 ## 🧱 Migrations
 
-A **migration** is a numbered plain-SQL file that changes the structure; each has a `down` file that undoes it. The runner `scripts/migrate.mjs` records applied migrations by name in `schema_migrations`, runs each in a transaction (all or nothing), and prints "No pending migrations." when there is nothing new. Gaps are safe (it applies every file that hasn't run).
+A **migration** is a numbered plain-SQL file that changes the structure; each has a `down` file that undoes it. The runner `scripts/migrate.mjs` records applied migrations by name in `schema_migrations`, runs each in a transaction (all or nothing), and prints "No pending migrations." when there is nothing new. Gaps are safe (it applies every file that hasn't run). **The production container runs `migrate up` every time it starts**, before the app (`scripts/start.sh`; [deploy.md](deploy.md)); a failed migration stops the container with the reason. A PostgreSQL advisory lock (`pg_advisory_lock`) lets only one runner work at a time, so two containers starting together (a deploy) can't run the same migration twice.
 
 | Migration | What it does |
 |---|---|

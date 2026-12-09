@@ -517,34 +517,38 @@ export const openApiSpec = {
       get: {
         tags: ["Health"],
         operationId: "getHealth",
-        summary: "Check that the server is running and the mail server can be reached",
+        summary: "Is the app up and can it reach its database? (outside services reported)",
         description:
-          "Public. Besides the server itself it runs the **mail check** (`checkMail` in " +
-          "`lib/services/mailService.ts`): it opens a connection to the mail server and logs in, " +
-          "but sends nothing. No answer in 5 seconds counts as down. The result is kept for 30 " +
-          "seconds, so asking often doesn't open a mail connection every time. The answer never says " +
-          "why the mail server is down (no host, account or error text); the reason is logged on the " +
-          "server. If the `MAIL_*` keys aren't set there is nothing to check: `mail` is " +
-          '`"not configured"` and the status stays 200.',
+          "Public. **The deploy gate** (Week 12): CI and Render's health check call it, and a new " +
+          "version goes live only when it answers 200. The status depends **only on the app and the " +
+          "database** (`SELECT 1`). The outside services are **reported** but never turn it into 503, " +
+          "so a mail outage or a machine without mail keys can't block a deploy: `mail` (the mail " +
+          "check: connects and logs in, sends nothing), `photos` (Cloudinary's ping) — each `ok`, " +
+          '`down` or `not configured`, with a 5-second timeout and kept for 30 seconds — and `captcha` ' +
+          '(`configured` or `not configured`: Cloudflare has no ping, so only the setting is reported). ' +
+          "The answer never says why a service is down; the reason is logged on the server.",
         responses: {
           200: {
-            description: "Server is up; the mail server answers (`mail: ok`) or isn't set up (`mail: not configured`)",
+            description: "The app and its database work (the services may be ok, down or not configured)",
             content: {
               "application/json": {
                 schema: { $ref: "#/components/schemas/Health" },
                 examples: {
-                  "Everything ok": { value: { status: "ok", mail: "ok" } },
-                  "No mail keys in .env": { value: { status: "ok", mail: "not configured" } },
+                  "Everything ok": { value: { status: "ok", database: "ok", mail: "ok", photos: "ok", captcha: "configured" } },
+                  "CI machine (no keys)": {
+                    value: { status: "ok", database: "ok", mail: "not configured", photos: "not configured", captcha: "not configured" },
+                  },
+                  "Mail server down (still 200)": { value: { status: "ok", database: "ok", mail: "down", photos: "ok", captcha: "configured" } },
                 },
               },
             },
           },
           503: {
-            description: "The mail server can't be reached (wrong login, wrong host or port, or no answer in 5 seconds)",
+            description: "The database can't be reached (stopped, or no connection within 5 seconds)",
             content: {
               "application/json": {
-                schema: { $ref: "#/components/schemas/Health" },
-                example: { status: "down", mail: "down" },
+                schema: { $ref: "#/components/schemas/ServerError" },
+                example: { error: "service unavailable", reason: "The database is not reachable. Try again later." },
               },
             },
           },
@@ -2178,13 +2182,16 @@ export const openApiSpec = {
       },
       Health: {
         type: "object",
-        required: ["status", "mail"],
+        required: ["status", "database", "mail", "photos", "captcha"],
         description:
-          "The answer of `GET /api/health`: `status` is `ok`, or `down` when a check failed " +
-          "(HTTP 503); `mail` is the mail check: `ok`, `down` or `not configured`.",
+          "The 200 answer of `GET /api/health`: the app and the database work. The services are " +
+          "reported only (a `down` here does not make the answer 503).",
         properties: {
-          status: { type: "string", enum: ["ok", "down"], example: "ok" },
+          status: { type: "string", enum: ["ok"], example: "ok" },
+          database: { type: "string", enum: ["ok"], example: "ok" },
           mail: { type: "string", enum: ["ok", "down", "not configured"], example: "ok" },
+          photos: { type: "string", enum: ["ok", "down", "not configured"], example: "ok" },
+          captcha: { type: "string", enum: ["configured", "not configured"], example: "configured" },
         },
       },
       Forbidden: {

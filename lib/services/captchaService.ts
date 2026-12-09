@@ -32,6 +32,12 @@ function secretKey(): string | null {
   return secret === "" || secret.includes("replace-with-") ? null : secret;
 }
 
+// For GET /api/health: whether the secret key is set. Cloudflare has no "ping" to call, so this
+// reports the setting only ("configured"), never whether Cloudflare answers.
+export function captchaStatus(): "configured" | "not configured" {
+  return secretKey() ? "configured" : "not configured";
+}
+
 // Checks one token with Cloudflare. Never throws.
 export async function verify(token: unknown, remoteIp?: string): Promise<CaptchaResult> {
   const secret = secretKey();

@@ -1,19 +1,26 @@
-// Health Controller for the JSON API side: GET /api/health.
-// Asks the mail service whether the mail server can be reached (checkMail) and builds the answer.
-// This controller never talks to the mail company itself — only through lib/services/mailService.ts.
-// checkMail never throws (a problem becomes a result), and its answer is kept for 30 seconds, so a
-// monitor asking every few seconds doesn't open a mail connection each time.
+// Health Controller for the JSON API side: GET /api/health — the deploy gate (Week 12: CI checks it,
+// Render's healthCheckPath checks it before a new version goes live).
+// The STATUS depends only on the app and its DATABASE (lib/models/health.ts). The outside services
+// are REPORTED but never turn the answer into 503: a mail outage, or a CI machine with no mail keys,
+// must not block a deploy or take the site "down". Each service is asked through its own service file
+// (never the provider directly); every check has a timeout and never throws, and mail / photos are
+// cached for 30 seconds, so a monitor asking every few seconds doesn't call the providers each time.
+//
+// 200 { "status": "ok", "database": "ok",
+//       "mail":    "ok" | "down" | "not configured",
+//       "photos":  "ok" | "down" | "not configured",      (Cloudinary)
+//       "captcha": "configured" | "not configured" }     (Turnstile: no ping exists; the setting only)
+// 503 { "error": "service unavailable", "reason": "The database is not reachable. Try again later." }
+//     — the database is down: checkDatabase throws and the error handler answers (logged to logs/error.log)
+// The answer never says why a service is down (no host, account or error text): that is logged.
 
 import { NextResponse } from "next/server";
+import { checkDatabase } from "@/lib/models/health";
+import { captchaStatus } from "@/lib/services/captchaService";
+import { checkImages } from "@/lib/services/imageService";
 import { checkMail } from "@/lib/services/mailService";
 
-// 200 { "status": "ok", "mail": "ok" }
-//     { "status": "ok", "mail": "not configured" }   no MAIL_* keys: nothing to check, not a failure
-// 503 { "status": "down", "mail": "down" }            the mail server can't be reached (no answer in
-//                                                     5 seconds counts as down)
-// The response never says why (no host, account or error text): the reason is logged on the server.
 export const get = async () => {
-  const mail = await checkMail();
-  const down = mail.status === "down";
-  return NextResponse.json({ status: down ? "down" : "ok", mail: mail.status }, { status: down ? 503 : 200 });
+  const [database, mail, photos] = await Promise.all([checkDatabase(), checkMail(), checkImages()]);
+  return NextResponse.json({ status: "ok", database, mail: mail.status, photos, captcha: captchaStatus() });
 };

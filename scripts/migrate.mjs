@@ -14,6 +14,8 @@ import { connect, fail, getDatabaseUrl } from "./lib/database.mjs";
 
 const MIGRATIONS_DIR = fileURLToPath(new URL("../migrations/", import.meta.url));
 const UP_FILE = /^(\d+_[\w-]+)\.up\.sql$/;
+// Any fixed number: the advisory lock's name (pg_advisory_lock), the same for every runner
+const MIGRATION_LOCK = 7_310_012;
 
 // Every migration in migrations/, sorted by number: [{ name, upFile, downFile }]
 async function listMigrations() {
@@ -102,6 +104,10 @@ async function main() {
   const client = await connect(getDatabaseUrl(command === "up" ? "npm run migrate" : "npm run migrate:down"));
 
   try {
+    // One runner at a time: the container runs the migrations every time it starts (Week 12), and
+    // during a deploy two containers can start together. A session lock makes the second one wait,
+    // then find "No pending migrations". Released when the connection closes.
+    await client.query("SELECT pg_advisory_lock($1)", [MIGRATION_LOCK]);
     // Records which migrations have been applied (created on the first run)
     await client.query(`
       CREATE TABLE IF NOT EXISTS schema_migrations (

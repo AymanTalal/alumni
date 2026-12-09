@@ -131,3 +131,35 @@ export async function remove(publicId: string): Promise<RemoveResult> {
   console.error("imageService: Cloudinary did not remove the photo");
   return { removed: false, reason: "Cloudinary did not remove the photo" };
 }
+
+// ---- Health (GET /api/health reports it; it never turns the answer into 503) ----
+
+export type ImagesCheck = "ok" | "down" | "not configured";
+
+const CHECK_CACHE_MS = 30_000;
+let checked: { at: number; result: ImagesCheck } | undefined;
+
+// Can Cloudinary be reached with our key? Cloudinary's "ping" (sends nothing, stores nothing), with a
+// 5-second timeout, kept for 30 seconds so a monitor asking often doesn't call Cloudinary each time.
+// Never throws; logs only the HTTP status or "timeout".
+export async function checkImages(): Promise<ImagesCheck> {
+  const settings = config();
+  if (!settings) return "not configured";
+  if (checked && Date.now() - checked.at < CHECK_CACHE_MS) return checked.result;
+  let result: ImagesCheck = "down";
+  try {
+    const auth = Buffer.from(`${settings.apiKey}:${settings.apiSecret}`).toString("base64");
+    const response = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(settings.cloudName)}/ping`, {
+      headers: { Authorization: `Basic ${auth}` },
+      signal: AbortSignal.timeout(5_000),
+      cache: "no-store",
+    });
+    if (response.ok) result = "ok";
+    else console.error(`imageService: the Cloudinary check failed (HTTP ${response.status})`);
+  } catch (error) {
+    const name = (error as { name?: string })?.name ?? "Error";
+    console.error(`imageService: the Cloudinary check failed (${name === "TimeoutError" ? "no answer within 5 seconds" : name})`);
+  }
+  checked = { at: Date.now(), result };
+  return result;
+}

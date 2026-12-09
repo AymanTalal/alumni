@@ -10,6 +10,32 @@ import { Pool, type QueryResultRow } from "pg";
 
 const globalForDb = globalThis as typeof globalThis & { pgPool?: Pool };
 
+// SSL to the database (Week 12, going live). Local Docker has no SSL; a hosted database (Render's
+// external URL, most clouds) needs it. Decided by the URL's sslmode or by DATABASE_SSL:
+//   sslmode=require / prefer, or DATABASE_SSL=true   → encrypted, certificate not checked (libpq's "require")
+//   sslmode=verify-ca / verify-full, or DATABASE_SSL=verify → encrypted, certificate checked
+//   nothing, sslmode=disable or DATABASE_SSL=false   → no SSL (local Docker, Render's internal URL)
+// sslmode is taken out of the URL and given to pg as `ssl` (pg would otherwise read it its own way).
+// The same rule is in scripts/lib/database.mjs (the migrations and seeds), so both connect alike.
+export function connectionOptions(url: string): { connectionString: string; ssl?: { rejectUnauthorized: boolean } } {
+  let mode = (process.env.DATABASE_SSL ?? "").trim().toLowerCase();
+  let connectionString = url;
+  try {
+    const parsed = new URL(url);
+    const sslmode = parsed.searchParams.get("sslmode");
+    if (sslmode !== null) {
+      parsed.searchParams.delete("sslmode");
+      connectionString = parsed.toString();
+      if (mode === "") mode = sslmode.toLowerCase();
+    }
+  } catch {
+    // not a URL: pg reports it on connect
+  }
+  if (["true", "1", "require", "prefer"].includes(mode)) return { connectionString, ssl: { rejectUnauthorized: false } };
+  if (["verify", "verify-ca", "verify-full"].includes(mode)) return { connectionString, ssl: { rejectUnauthorized: true } };
+  return { connectionString };
+}
+
 // Returns the shared pool, creating it on first use from DATABASE_URL.
 function getPool(): Pool {
   if (globalForDb.pgPool) return globalForDb.pgPool;
@@ -22,7 +48,9 @@ function getPool(): Pool {
     );
   }
 
-  const pool = new Pool({ connectionString });
+  // A connection attempt gives up after 5 seconds (then the error handler answers 503), so a
+  // database that doesn't answer can't hang a request — or the health check — forever
+  const pool = new Pool({ ...connectionOptions(connectionString), connectionTimeoutMillis: 5_000 });
   // An idle connection that breaks (e.g. the database restarts) must not crash the app
   pool.on("error", (error) => {
     console.error("PostgreSQL pool error:", error.message);

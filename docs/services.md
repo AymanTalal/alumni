@@ -9,7 +9,7 @@ A **service** is our own small function that talks to someone else's software (m
 `lib/services/mailService.ts` (nodemailer 10.6.0, plain SMTP):
 
 - `sendMail(to, subject, text, html)` → `{ sent: true }` or `{ sent: false, reason }`. Sends one email (plain `text` and `html` both). Validates the recipient address (no spaces / line breaks) and strips line breaks from the subject.
-- `checkMail()` → `{ status: "ok" | "down" | "not configured", reason? }`: opens a connection, logs in, closes it, sends nothing. Cached 30 s; a failing check is logged at most once a minute. Used by `GET /api/health` (`ApiHealthController`): 200 `{ "status": "ok", "mail": "ok" | "not configured" }`, **503** `{ "status": "down", "mail": "down" }` when the mail server is down.
+- `checkMail()` → `{ status: "ok" | "down" | "not configured", reason? }`: opens a connection, logs in, closes it, sends nothing. Cached 30 s; a failing check is logged at most once a minute. **Reported** by `GET /api/health` (`ApiHealthController`) as `"mail": "ok" | "down" | "not configured"` — since Week 12 a mail outage **no longer makes health 503**: the status depends only on the app and the database, so a mail outage or a CI machine without mail keys can't block a deploy ([health](#health-what-is-checked-week-12)).
 - **Port decides encryption:** 465 = TLS from the first byte; 587 / 2525 / 25 … = STARTTLS, **required** (if the server can't upgrade nothing is sent, so the password never travels in clear).
 - Timeout: 5 s for connection and sending together. Reasons are our own words (timeout, login refused, could not connect, TLS, recipient/message not accepted, "could not be sent"). The log line holds the error code and the server's reply code, plus the first reply line with addresses removed — never the password, recipient or message.
 - Config is read at call time; a missing key, a bad port or a `replace-with-…` placeholder → "mail is not configured".
@@ -69,6 +69,16 @@ A **service** is our own small function that talks to someone else's software (m
 | Size of a page's form | Server Actions accept bodies up to 1 MB by default; `next.config.ts` raises it to 4 MB (`experimental.serverActions.bodySizeLimit`) so a slightly-too-big photo still gets our message |
 
 **Where:** `/me/edit` ("Profile photo": preview, Upload, Remove photo with a confirmation), `/admin/users` (an admin's **Remove photo** per user), `POST` / `DELETE /api/me/photo` and `/api/users/{id}/photo` ([api.md](api.md)). The API answers only `photoUrl` — never the public id.
+
+## Health: what is checked (Week 12)
+
+`GET /api/health` is the deploy gate (CI and Render call it; [deploy.md](deploy.md)). **200** = the app runs and the **database** answers (`SELECT 1`, `lib/models/health.ts`); **503** `service unavailable` = the database can't be reached (stopped, or no connection within the pool's 5 s). The services are only **reported**, each through its own service file, never turning the answer into 503:
+
+```json
+{ "status": "ok", "database": "ok", "mail": "ok | down | not configured", "photos": "ok | down | not configured", "captcha": "configured | not configured" }
+```
+
+`mail`: `checkMail()` (connects and logs in, sends nothing). `photos`: `checkImages()` in `imageService.ts` (Cloudinary's ping with our key, 5 s timeout). Both cached 30 s. `captcha`: `captchaStatus()` — Cloudflare has no ping, so only whether the secret key is set. The answer never says why something is down; the reason is logged on the server.
 
 ## Planned
 

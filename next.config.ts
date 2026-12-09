@@ -1,6 +1,12 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // Week 12, going live: `next build` also writes .next/standalone — a small server.js with only the
+  // files it needs (the docs' Docker way). The Dockerfile runs it; `npm run dev` doesn't use it.
+  output: "standalone",
+  // Loaded from node_modules at run time instead of bundled, so the standalone output carries the
+  // package itself: the container's own scripts (seed-admin.mjs, seed.mjs) import it too.
+  serverExternalPackages: ["bcryptjs"],
   logging: {
     // `next dev` logs every incoming URL WITH its query string. The emailed links carry a secret
     // token (/verify-email?token=…, /reset-password?token=…), which must never reach a log — so the

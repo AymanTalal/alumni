@@ -1,4 +1,4 @@
-// Shared database helpers for the command-line scripts (migrate.mjs, seed.mjs).
+// Shared database helpers for the command-line scripts (migrate.mjs, seed.mjs, seed-admin.mjs).
 // Reads DATABASE_URL, connects with pg, and reports problems clearly without ever printing the password.
 
 import pg from "pg";
@@ -43,10 +43,32 @@ export function getDatabaseUrl(command) {
   return url;
 }
 
+// SSL to the database: the same rule as lib/db.ts (connectionOptions) — sslmode in the URL or
+// DATABASE_SSL (true / require → encrypted; verify → encrypted and the certificate checked; nothing
+// or false → no SSL, as in local Docker and Render's internal URL).
+export function connectionOptions(url) {
+  let mode = (process.env.DATABASE_SSL ?? "").trim().toLowerCase();
+  let connectionString = url;
+  try {
+    const parsed = new URL(url);
+    const sslmode = parsed.searchParams.get("sslmode");
+    if (sslmode !== null) {
+      parsed.searchParams.delete("sslmode");
+      connectionString = parsed.toString();
+      if (mode === "") mode = sslmode.toLowerCase();
+    }
+  } catch {
+    // not a URL: getDatabaseUrl has already refused it
+  }
+  if (["true", "1", "require", "prefer"].includes(mode)) return { connectionString, ssl: { rejectUnauthorized: false } };
+  if (["verify", "verify-ca", "verify-full"].includes(mode)) return { connectionString, ssl: { rejectUnauthorized: true } };
+  return { connectionString };
+}
+
 // Opens a connection, or stops with a clear reason and hint. Returns the connected pg client.
 export async function connect(url) {
   const target = describe(url);
-  const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 10_000 });
+  const client = new pg.Client({ ...connectionOptions(url), connectionTimeoutMillis: 10_000 });
 
   try {
     await client.connect();

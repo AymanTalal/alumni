@@ -88,19 +88,20 @@ alumni/
 │   ├── middleware/           index.ts (withApiMiddleware, withExistingResource), chain.ts, logger.ts, errorHandler.ts, auth.ts, notFoundGuard.ts
 │   ├── routing/pageRedirect.ts   308 rules used by proxy.ts
 │   ├── log/errorFile.ts      appendErrorEntry(): writes logs/error.log
-│   ├── services/mailService.ts   sendMail(), checkMail()
+│   ├── services/             mailService.ts, captchaService.ts, imageService.ts (services.md)
 │   ├── http/                 notFound.ts, serverError.ts, validationFailed.ts, unauthorized.ts, forbidden.ts: the shared JSON error shapes
 │   ├── auth/                 token.ts (JWT), session.ts (cookie, getCurrentUser), permissions.ts (who may do what), requestUser.ts
 │   ├── controllers/          Api*Controller + page controllers, databaseErrors.ts, pageMessages.ts
-│   ├── models/               user.ts, announcement.ts, jobPosting.ts, application.ts
+│   ├── models/               user.ts, announcement.ts, jobPosting.ts, application.ts, emailToken.ts, health.ts
 │   └── views/                me/ admin/ auth/ register/ home/ users/ announcements/ jobs/ applications/ ui/
 ├── migrations/               NNN_name.up.sql / .down.sql (see database.md)
-├── scripts/                  migrate.mjs, seed.mjs, seed-admin.mjs, mail-test.mjs, factories/, lib/database.mjs
+├── scripts/                  migrate.mjs, seed.mjs, seed-admin.mjs, mail-test.mjs, start.sh (the container's start: deploy.md), factories/, lib/database.mjs
 ├── public/logo.png           İstanbul Üniversitesi logo
 ├── logs/                     error.log (git-ignored; only .gitkeep committed; mounted into the app container)
 ├── docs/                     these docs; design/ (before/after images); references/ (3 design references + index)
 ├── proxy.ts                  page requests: 308 redirects + one log line
 ├── Dockerfile · docker-compose.yml · .dockerignore · .env.example · .gitignore
+├── render.yaml · .github/workflows/ci.yml   Render Blueprint and the CI gate (deploy.md)
 ├── next.config.ts · tsconfig.json (`@/` alias) · eslint.config.mjs · postcss.config.mjs
 └── README.md · AGENTS.md · CLAUDE.md · ddd.md · BRAND.md · DESIGN.md
 ```

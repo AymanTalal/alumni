@@ -1,0 +1,67 @@
+# The server in a file (Week 12): a Render Blueprint. Render → New → Blueprint → this repository.
+# It creates the web service (our Dockerfile) and a PostgreSQL database, and links them.
+# CD: a commit to main goes live by itself only when its GitHub checks pass (CI, .github/workflows/
+# ci.yml) — autoDeployTrigger: checksPass. Red checks = no deploy, the old version stays.
+# Values marked `sync: false` are typed by you in Render's dashboard (asked when the Blueprint is
+# created); they are never written in this file. Step by step: docs/deploy.md.
+
+services:
+  - type: web
+    name: iu-alumni
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: main
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # Render calls it before sending traffic to a new version, and keeps calling it while it runs
+    healthCheckPath: /api/health
+    autoDeployTrigger: checksPass
+    envVars:
+      # The database below, by its internal address (no SSL needed inside Render's network)
+      - key: DATABASE_URL
+        fromDatabase:
+          name: iu-alumni-db
+          property: connectionString
+      # A long random value made by Render once (signs the login tokens)
+      - key: JWT_SECRET
+        generateValue: true
+      - key: NODE_ENV
+        value: production
+      # Render's free plan blocks the SMTP ports 25, 465 and 587; Mailtrap and Brevo also listen on 2525
+      - key: MAIL_PORT
+        value: "2525"
+      # Typed by you on Render (sync: false = not in this file)
+      - key: MAIL_HOST
+        sync: false
+      - key: MAIL_USER
+        sync: false
+      - key: MAIL_PASS
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: CLOUDINARY_URL
+        sync: false
+      - key: TURNSTILE_SECRET_KEY
+        sync: false
+      # Public, built into the page by `next build`: Render passes it to docker build as a build
+      # argument (the Dockerfile declares ARG NEXT_PUBLIC_TURNSTILE_SITE_KEY)
+      - key: NEXT_PUBLIC_TURNSTILE_SITE_KEY
+        sync: false
+
+databases:
+  - name: iu-alumni-db
+    plan: free
+    region: frankfurt
+    databaseName: alumni
+    user: alumni
+    postgresMajorVersion: "17"
+    # No connections from outside Render (the app uses the internal address). Add your own IP here,
+    # or in the dashboard, to connect with psql from your machine.
+    ipAllowList: []
